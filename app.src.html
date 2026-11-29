@@ -1,0 +1,387 @@
+<title>K-1 Review Desk</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="description" content="Upload partner K-1 PDFs and the PE template workbook. The review runs in your browser.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+/* Layout: one column. Intake panel on top, results below in tabs. */
+:root{
+  --bg:#f6f7f8; --surface:#ffffff; --fg:#1b2329; --muted:#5d6b75; --line:#dde2e6; --accent:#0f5f6b; --accent-fg:#ffffff; --accent-soft:#e1f0f2;
+  --hi:#b42318; --hi-bg:#fde8e6; --med:#9a5b00; --med-bg:#fdf0d5; --low:#3b5b8c; --low-bg:#e5edf8; --ok:#1b6b3a; --ok-bg:#e0f3e6;
+  --sans:'IBM Plex Sans',system-ui,-apple-system,'Segoe UI',sans-serif; --mono:'IBM Plex Mono',ui-monospace,Consolas,monospace;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg:#12181c; --surface:#192127; --fg:#e6ebee; --muted:#9aa8b2; --line:#2c373e; --accent:#5cc0cf; --accent-fg:#0d1417; --accent-soft:#1a3238;
+  --hi:#ff9a8f; --hi-bg:#3d1f1c; --med:#f0b95a; --med-bg:#3a2d12; --low:#8fb2e6; --low-bg:#1d2a3d; --ok:#74d195; --ok-bg:#16301f; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#12181c; --surface:#192127; --fg:#e6ebee; --muted:#9aa8b2; --line:#2c373e; --accent:#5cc0cf; --accent-fg:#0d1417; --accent-soft:#1a3238;
+  --hi:#ff9a8f; --hi-bg:#3d1f1c; --med:#f0b95a; --med-bg:#3a2d12; --low:#8fb2e6; --low-bg:#1d2a3d; --ok:#74d195; --ok-bg:#16301f; color-scheme:dark}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--fg);font-family:var(--sans);font-size:14px;line-height:1.5;
+  padding-block:24px 48px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+.wrap{max-width:1080px;margin:0 auto;display:flex;flex-direction:column;gap:20px}
+h1{font-size:22px;font-weight:600;margin:0;text-wrap:balance}
+h2{font-size:15px;font-weight:600;margin:0}
+.sub{color:var(--muted);margin:4px 0 0;max-width:70ch}
+.mono{font-family:var(--mono);font-variant-numeric:tabular-nums}
+.drop{border:2px dashed var(--line);border-radius:8px;background:var(--surface);padding:22px 16px;display:flex;flex-direction:column;gap:10px;align-items:flex-start}
+.drop.over{border-color:var(--accent);background:var(--accent-soft)}
+.drop p{margin:0;color:var(--muted);max-width:70ch}
+.btn{font:inherit;font-weight:500;background:var(--accent);color:var(--accent-fg);border:0;border-radius:5px;padding:8px 14px;cursor:pointer}
+.btn.alt{background:var(--surface);color:var(--fg);border:1px solid var(--line)}
+.btn[disabled]{opacity:.5;cursor:default}
+button:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visible,label:focus-within{outline:2px solid var(--accent);outline-offset:2px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.files{display:flex;flex-direction:column;gap:4px;width:100%}
+.file{display:grid;grid-template-columns:auto 1fr auto;gap:10px;align-items:center;font-size:13px;padding:4px 0;border-bottom:1px solid var(--line)}
+.file span:nth-child(2){min-width:0;overflow-wrap:anywhere}
+.tag{font-size:11px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;padding:2px 8px;border-radius:3px;white-space:nowrap}
+.s-hi{background:var(--hi-bg);color:var(--hi)} .s-med{background:var(--med-bg);color:var(--med)} .s-low{background:var(--low-bg);color:var(--low)} .s-ok{background:var(--ok-bg);color:var(--ok)} .s-n{background:var(--bg);color:var(--muted);border:1px solid var(--line)}
+.progress{height:4px;background:var(--line);border-radius:2px;overflow:hidden;width:100%}
+.progress i{display:block;height:100%;background:var(--accent);width:0;transition:width .2s}
+.verdict{border:1px solid var(--line);border-radius:6px;padding:12px 14px;background:var(--accent-soft)}
+.verdict.hold{background:var(--hi-bg);border-color:var(--hi)}
+.verdict.clean{background:var(--ok-bg);border-color:var(--ok)}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
+.stat{background:var(--surface);border:1px solid var(--line);padding:12px 14px;border-radius:6px;min-width:0}
+.stat b{display:block;font-family:var(--mono);font-size:20px;font-weight:500}
+.stat span{color:var(--muted);font-size:12px}
+nav{display:flex;gap:4px;flex-wrap:wrap;border-bottom:1px solid var(--line)}
+nav button{font:inherit;background:none;border:0;border-bottom:2px solid transparent;padding:8px 12px;color:var(--muted);cursor:pointer}
+nav button[aria-selected="true"]{color:var(--fg);border-bottom-color:var(--accent);font-weight:600}
+.chip{font:inherit;font-size:12px;border:1px solid var(--line);background:var(--surface);color:var(--fg);padding:4px 10px;border-radius:999px;cursor:pointer}
+.chip[aria-pressed="true"]{background:var(--accent);color:var(--accent-fg);border-color:var(--accent)}
+.finding{background:var(--surface);border:1px solid var(--line);border-radius:6px}
+.finding summary{list-style:none;cursor:pointer;display:grid;grid-template-columns:auto auto 1fr auto;gap:12px;align-items:center;padding:12px 14px}
+.finding summary::-webkit-details-marker{display:none}
+.finding .n{font-family:var(--mono);color:var(--muted)}
+.finding .t{min-width:0;font-weight:500}
+.finding .body{padding:12px 14px 14px;display:flex;flex-direction:column;gap:10px;border-top:1px solid var(--line)}
+.finding dl{margin:0;display:grid;grid-template-columns:90px 1fr;gap:6px 12px}
+.finding dt{color:var(--muted);font-size:12px;text-transform:uppercase;letter-spacing:.05em;padding-top:2px}
+.finding dd{margin:0;min-width:0;overflow-wrap:anywhere}
+.done{display:flex;gap:6px;align-items:center;font-size:12px;color:var(--muted)}
+.tablebox{overflow-x:auto;background:var(--surface);border:1px solid var(--line);border-radius:6px}
+table{border-collapse:collapse;width:100%;min-width:600px}
+th,td{padding:7px 10px;text-align:right;border-bottom:1px solid var(--line);white-space:nowrap}
+th:first-child,td:first-child{text-align:left}
+th{font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);font-weight:600;background:var(--bg)}
+td.bad{background:var(--hi-bg);color:var(--hi);font-weight:600} td.good{color:var(--ok)}
+select{font:inherit;background:var(--surface);color:var(--fg);border:1px solid var(--line);border-radius:4px;padding:5px 8px;max-width:100%}
+.note{color:var(--muted);font-size:13px;max-width:70ch;margin:0}
+.checks{display:flex;flex-direction:column;gap:6px}
+.chk{display:grid;grid-template-columns:auto 1fr;gap:10px;background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:8px 12px}
+.chk small{color:var(--muted);display:block}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:14px;min-width:0}
+.card ul{margin:8px 0 0;padding-left:18px}
+.err{color:var(--hi)}
+[hidden]{display:none!important}
+@media (max-width:520px){.finding summary{grid-template-columns:auto 1fr}.finding dl{grid-template-columns:1fr}}
+@media (prefers-reduced-motion:reduce){.progress i{transition:none}}
+</style>
+
+<div class="wrap">
+  <header>
+    <h1>K-1 Review Desk</h1>
+    <p class="sub">Partnership K-1 PDFs and the PE template workbook go in. Tie-outs, footing, allocation basis and workpaper checks come out. Files are read in this browser tab and are not uploaded anywhere.</p>
+  </header>
+
+  <section class="drop" id="drop" aria-label="File intake">
+    <h2>1. Add files</h2>
+    <p>Add the K-1 PDFs (individual files or the delivery zip, including the summary and GP K-1s) and the PE template workbook (.xlsm or .xlsx). Combined packages over 40 pages are skipped.</p>
+    <div class="row">
+      <button class="btn" id="pickBtn" type="button">Choose files</button>
+      <button class="btn alt" id="clearBtn" type="button" disabled>Clear all</button>
+      <input id="fileIn" type="file" multiple accept=".pdf,.zip,.xlsm,.xlsx" hidden>
+      <span class="note">or drop them here</span>
+    </div>
+    <div class="progress" id="prog" hidden><i id="progBar"></i></div>
+    <div class="files" id="files"></div>
+    <p class="note err" id="loadErr" hidden></p>
+  </section>
+
+  <section id="results" hidden>
+    <div style="display:flex;flex-direction:column;gap:16px">
+      <div class="verdict" id="verdict"></div>
+      <div class="stats" id="stats"></div>
+      <nav role="tablist" id="tabs">
+        <button role="tab" aria-selected="true" data-t="f">Findings</button>
+        <button role="tab" aria-selected="false" data-t="t">Tie-out</button>
+        <button role="tab" aria-selected="false" data-t="a">Allocation basis</button>
+        <button role="tab" aria-selected="false" data-t="c">Checks run</button>
+        <button role="tab" aria-selected="false" data-t="x">Extracted data</button>
+      </nav>
+
+      <section id="p-f">
+        <div class="row" style="margin-bottom:12px" id="sevbar"></div>
+        <div style="display:flex;flex-direction:column;gap:10px" id="flist"></div>
+        <div class="row" style="margin-top:12px"><button class="btn alt" id="copyBtn" type="button">Copy summary</button><span class="note" id="copyMsg"></span></div>
+      </section>
+
+      <section id="p-t" hidden>
+        <div class="row" style="margin-bottom:12px">
+          <label for="pick">Partner</label><select id="pick"></select>
+          <button class="chip" id="onlydiff" aria-pressed="false" type="button">Show differences only</button>
+        </div>
+        <div class="tablebox"><table id="tie"></table></div>
+        <p class="note" style="margin-top:12px">Difference is K-1 minus workpaper (A100). Red cells are exceptions.</p>
+        <h2 style="margin-top:20px">Six LP K-1s versus the summary K-1</h2>
+        <div class="tablebox" style="margin-top:8px"><table id="foot"></table></div>
+      </section>
+
+      <section id="p-a" hidden>
+        <p class="note" style="margin-bottom:12px">Tax items such as Box 13H follow commitment. Item J reports book-capital percentages. Gaps show where the two bases differ.</p>
+        <div class="tablebox"><table id="alloc"></table></div>
+      </section>
+
+      <section id="p-c" hidden><div class="checks" id="checks"></div><div class="card" style="margin-top:12px" id="notes"></div></section>
+      <section id="p-x" hidden><div class="tablebox"><table id="xt" style="min-width:900px"></table></div>
+        <p class="note" style="margin-top:12px">What the reader pulled from each PDF. Form checkboxes (domestic or foreign, general or limited partner, Box 16) are drawn graphics and are not read.</p></section>
+    </div>
+  </section>
+
+  <section class="card" id="scope">
+    <h2>What this review covers</h2>
+    <ul>
+      <li>K-1 face and UBTI statement against A100, by partner and in total.</li>
+      <li>LP K-1s footed to the summary K-1; Item L roll; Item J sums; beginning capital against the 2024 ending balance.</li>
+      <li>TIN placeholders, statement totals against the face, Box 20 statements, and K-3 presence.</li>
+      <li>Workbook items: commitment-based allocation, audit-fee M-1, FX forward treatment, stale Allocation Values.</li>
+    </ul>
+    <p class="note" style="margin-top:8px">It reads the layout and sheet names of the KPMG AMP K-1 and the 2025 PE template. A different layout may leave fields blank; the Extracted data tab shows what was read. Judgment items need a person.</p>
+  </section>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<script>
+/*CORE*/
+</script>
+<script>
+(function () {
+var C = window.K1Core, fmt = C.fmt;
+function $(id) { return document.getElementById(id); }
+function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+var SHEETS = ['A100 - Sch K1 Data', 'KP_Capital Activity 2025', '2024 K-01100', '2024 K-02991', 'BookTax', '2024 BookTax', 'PBC_Expense Analysis', 'Allocation Values'];
+var state = { files: [], k1s: {}, wb: null, wbName: '', out: null };
+var SEVL = { hi: 'High', med: 'Medium', low: 'Low' };
+var sevKey = { high: 'hi', med: 'med', low: 'low' };
+
+if (window.pdfjsLib) { try { pdfjsLib.GlobalWorkerOptions.workerSrc = 'pdf.worker.min.js'; } catch (e) {} }
+
+/* ---------- intake ---------- */
+var drop = $('drop');
+$('pickBtn').addEventListener('click', function () { $('fileIn').click(); });
+$('fileIn').addEventListener('change', function (e) { handle(Array.prototype.slice.call(e.target.files)); e.target.value = ''; });
+['dragenter', 'dragover'].forEach(function (ev) { drop.addEventListener(ev, function (e) { e.preventDefault(); drop.classList.add('over'); }); });
+['dragleave', 'drop'].forEach(function (ev) { drop.addEventListener(ev, function (e) { e.preventDefault(); drop.classList.remove('over'); }); });
+drop.addEventListener('drop', function (e) { handle(Array.prototype.slice.call(e.dataTransfer.files)); });
+$('clearBtn').addEventListener('click', function () {
+  state = { files: [], k1s: {}, wb: null, wbName: '', out: null };
+  renderFiles(); $('results').hidden = true; $('clearBtn').disabled = true; $('loadErr').hidden = true;
+});
+
+function setStatus(f, st, msg) { f.status = st; f.msg = msg || ''; renderFiles(); }
+function renderFiles() {
+  $('files').innerHTML = state.files.map(function (f) {
+    var cls = f.status === 'ok' ? 's-ok' : f.status === 'err' ? 's-hi' : f.status === 'skip' ? 's-n' : 's-low';
+    var label = { ok: 'Read', err: 'Error', skip: 'Skipped', work: 'Reading' }[f.status] || f.status;
+    return '<div class="file"><span class="tag ' + cls + '">' + label + '</span><span>' + esc(f.name) + (f.msg ? ' <span class="note">' + esc(f.msg) + '</span>' : '') + '</span><span class="note">' + esc(f.kind) + '</span></div>';
+  }).join('');
+}
+function progress(i, n) { $('prog').hidden = false; $('progBar').style.width = Math.round(i / n * 100) + '%'; }
+
+function expand(files) {
+  var list = [];
+  return files.reduce(function (p, f) {
+    return p.then(function () {
+      if (/\.zip$/i.test(f.name) && window.JSZip) {
+        return f.arrayBuffer().then(function (zb) { return JSZip.loadAsync(zb); }).then(function (z) {
+          var names = Object.keys(z.files).filter(function (n) { return !z.files[n].dir && /\.(pdf|xlsm|xlsx)$/i.test(n); });
+          return names.reduce(function (q, n) {
+            return q.then(function () {
+              var base = n.split(/[\\/]/).pop();
+              if (/(^|[\\/])Other[\\/]/i.test(n) || /combined/i.test(base)) { list.push({ name: base, skip: 'combined or "Other" package' }); return; }
+              return z.files[n].async('arraybuffer').then(function (buf) { list.push({ name: base, buf: buf }); });
+            });
+          }, Promise.resolve());
+        });
+      }
+      return f.arrayBuffer().then(function (buf) { list.push({ name: f.name, buf: buf }); });
+    });
+  }, Promise.resolve()).then(function () { return list; });
+}
+
+function handle(files) {
+  if (!files.length) return;
+  if (!window.pdfjsLib || !window.XLSX) { $('loadErr').hidden = false; $('loadErr').textContent = 'The PDF or spreadsheet library did not load. Check the network connection and reload.'; return; }
+  $('loadErr').hidden = true; $('clearBtn').disabled = false;
+  expand(files).then(function (items) {
+    var chain = Promise.resolve(), n = items.length, i = 0;
+    items.forEach(function (it) {
+      var kind = /\.pdf$/i.test(it.name) ? 'PDF' : 'Workbook';
+      var rec = { name: it.name, kind: kind, status: 'work', msg: '' };
+      state.files.push(rec);
+      chain = chain.then(function () {
+        renderFiles(); progress(i++, n);
+        if (it.skip) return setStatus(rec, 'skip', it.skip);
+        return (kind === 'PDF' ? readPdf(it, rec) : readBook(it, rec)).catch(function (e) { setStatus(rec, 'err', e && e.message ? e.message : String(e)); });
+      });
+    });
+    return chain.then(function () { progress(n, n); setTimeout(function () { $('prog').hidden = true; }, 400); analyze(); });
+  }).catch(function (e) { $('loadErr').hidden = false; $('loadErr').textContent = 'Could not read the upload: ' + e.message; });
+}
+
+function readPdf(it, rec) {
+  return pdfjsLib.getDocument({ data: new Uint8Array(it.buf), useSystemFonts: true }).promise.then(function (doc) {
+    if (doc.numPages > 40) return setStatus(rec, 'skip', doc.numPages + ' pages: looks like a combined package');
+    var pages = [], p = Promise.resolve();
+    for (var n = 1; n <= doc.numPages; n++) (function (n) {
+      p = p.then(function () {
+        return doc.getPage(n).then(function (pg) {
+          var vp = pg.getViewport({ scale: 1 });
+          return pg.getTextContent().then(function (tc) {
+            var items = tc.items.filter(function (t) { return t.str && t.str.trim(); }).map(function (t) { return { s: t.str, x: t.transform[4] / vp.width, y: 1 - t.transform[5] / vp.height }; });
+            pages.push({ items: items, text: tc.items.map(function (t) { return t.str; }).filter(function (s) { return s.trim(); }).join('\n') });
+          });
+        });
+      });
+    })(n);
+    return p.then(function () {
+      if (!/Schedule K-1/.test(pages[0].text)) return setStatus(rec, 'skip', 'not a Schedule K-1');
+      var k = C.parseK1(pages); k.file = rec.name;
+      state.k1s[rec.name] = k;
+      setStatus(rec, 'ok', k.isSummary ? 'Summary partner' : (k.partnerNo !== null ? 'Partner #' + k.partnerNo : ''));
+    });
+  });
+}
+function readBook(it, rec) {
+  return new Promise(function (res) { setTimeout(res, 20); }).then(function () {
+    var wbk = XLSX.read(it.buf, { type: 'array', sheets: SHEETS });
+    if (!wbk.SheetNames.some(function (n) { return n === 'A100 - Sch K1 Data'; })) throw new Error('No "A100 - Sch K1 Data" sheet, so this is not the PE template');
+    var sheets = {};
+    wbk.SheetNames.forEach(function (n) { sheets[n] = XLSX.utils.sheet_to_json(wbk.Sheets[n], { header: 1, raw: true, blankrows: true, defval: undefined }); });
+    state.wb = C.parseWorkbook(sheets); state.wbName = rec.name;
+    setStatus(rec, 'ok', 'A100 + support sheets');
+  });
+}
+
+/* ---------- results ---------- */
+var filt = 'all', doneSet = {}, only = false, tab = 'f';
+try { doneSet = JSON.parse(localStorage.getItem('k1desk-cleared') || '{}'); } catch (e) {}
+function fid(f) { return f.title + '|' + f.where; }
+
+function analyze() {
+  var k1s = Object.keys(state.k1s).map(function (k) { return state.k1s[k]; });
+  if (!k1s.length || !state.wb) {
+    $('results').hidden = true;
+    if (k1s.length || state.wb) { $('loadErr').hidden = false; $('loadErr').className = 'note'; $('loadErr').textContent = (state.wb ? 'Workbook loaded. Add the K-1 PDFs to run the review.' : 'K-1s loaded. Add the PE template workbook to run the review.'); }
+    return;
+  }
+  $('loadErr').hidden = true;
+  var out = C.runChecks(k1s, state.wb); state.out = out;
+  $('results').hidden = false;
+  var hi = out.findings.filter(function (f) { return f.sev === 'high'; }).length, med = out.findings.filter(function (f) { return f.sev === 'med'; }).length;
+  var v = $('verdict');
+  if (hi) { v.className = 'verdict hold'; v.innerHTML = '<b>Hold release.</b> ' + hi + ' high-severity item' + (hi > 1 ? 's' : '') + (med ? ' and ' + med + ' medium' : '') + '. See Findings.'; }
+  else if (med) { v.className = 'verdict'; v.innerHTML = '<b>Resolve before release.</b> ' + med + ' medium-severity item' + (med > 1 ? 's' : '') + '.'; }
+  else if (out.findings.length) { v.className = 'verdict clean'; v.innerHTML = '<b>No blocking items.</b> ' + out.findings.length + ' low-severity observation' + (out.findings.length > 1 ? 's' : '') + '.'; }
+  else { v.className = 'verdict clean'; v.innerHTML = '<b>No findings.</b> All checks passed.'; }
+  var S = out.stats;
+  $('stats').innerHTML = [[S.k1s, 'K-1s read'], [S.lps, 'LP K-1s'], [S.tied + ' / ' + S.cells, 'line items tie'], [out.findings.length, 'findings'], [out.checks.filter(function (c) { return c.ok; }).length + ' / ' + out.checks.length, 'checks pass']]
+    .map(function (s) { return '<div class="stat"><b>' + esc(s[0]) + '</b><span>' + s[1] + '</span></div>'; }).join('');
+  renderSev(); renderF(); renderPick(); renderT(); renderFoot(); renderAlloc(); renderChecks(); renderX();
+}
+
+function renderSev() {
+  var F = state.out.findings, counts = { all: F.length };
+  F.forEach(function (f) { var k = sevKey[f.sev]; counts[k] = (counts[k] || 0) + 1; });
+  $('sevbar').innerHTML = [['all', 'All'], ['hi', 'High'], ['med', 'Medium'], ['low', 'Low']].map(function (s) { return '<button class="chip" type="button" data-s="' + s[0] + '" aria-pressed="' + (s[0] === filt) + '">' + s[1] + ' (' + (counts[s[0]] || 0) + ')</button>'; }).join('');
+  Array.prototype.forEach.call($('sevbar').querySelectorAll('.chip'), function (b) { b.addEventListener('click', function () { filt = b.dataset.s; renderSev(); renderF(); }); });
+}
+function renderF() {
+  var h = '';
+  state.out.findings.forEach(function (f) {
+    var k = sevKey[f.sev]; if (filt !== 'all' && filt !== k) return;
+    var d = doneSet[fid(f)];
+    h += '<details class="finding"' + (f.n === 1 ? ' open' : '') + '><summary><span class="n">#' + f.n + '</span><span class="tag s-' + k + '">' + SEVL[k] + '</span><span class="t">' + esc(f.title) + '</span>' + (d ? '<span class="tag s-ok">Cleared</span>' : '<span></span>') + '</summary>' +
+      '<div class="body"><dl><dt>Where</dt><dd>' + esc(f.where) + '</dd><dt>Evidence</dt><dd>' + esc(f.ev) + '</dd><dt>Action</dt><dd>' + esc(f.act) + '</dd></dl>' +
+      '<label class="done"><input type="checkbox" data-id="' + esc(fid(f)) + '"' + (d ? ' checked' : '') + '> Mark as cleared (saved in this browser only)</label></div></details>';
+  });
+  $('flist').innerHTML = h || '<p class="note">No findings at this severity.</p>';
+  Array.prototype.forEach.call($('flist').querySelectorAll('input[type=checkbox]'), function (c) {
+    c.addEventListener('change', function () {
+      doneSet[c.dataset.id] = c.checked; try { localStorage.setItem('k1desk-cleared', JSON.stringify(doneSet)); } catch (e) {}
+      var open = Array.prototype.map.call($('flist').querySelectorAll('details'), function (d) { return d.open; });
+      renderF(); Array.prototype.forEach.call($('flist').querySelectorAll('details'), function (d, i) { d.open = open[i]; });
+    });
+  });
+}
+function renderPick() {
+  var cur = $('pick').value;
+  $('pick').innerHTML = state.out.tie.map(function (t, i) { return '<option value="' + i + '">' + esc(t.label) + '</option>'; }).join('');
+  if (cur && $('pick').querySelector('option[value="' + cur + '"]')) $('pick').value = cur;
+}
+function renderT() {
+  var T = state.out.tie[+$('pick').value] || state.out.tie[0]; if (!T) { $('tie').innerHTML = ''; return; }
+  var rows = T.rows.filter(function (r) { return !only || r.diff; }).map(function (r) {
+    return '<tr><td>' + esc(r.label) + '</td><td class="mono">' + fmt(r.k1) + '</td><td class="mono">' + (r.wp === null ? '–' : fmt(r.wp)) + '</td><td class="mono ' + (r.diff ? 'bad' : 'good') + '">' + (r.diff === null ? 'no workpaper row' : r.diff ? fmt(r.diff) : 'ties') + '</td></tr>';
+  }).join('');
+  $('tie').innerHTML = '<tr><th>Line</th><th>K-1</th><th>Workpaper</th><th>Difference</th></tr>' + (rows || '<tr><td colspan="4">No differences for this partner.</td></tr>');
+}
+function renderFoot() {
+  var F = state.out.foot;
+  $('foot').innerHTML = F.length ? '<tr><th>Line</th><th>Sum of LPs</th><th>Summary K-1</th><th>Difference</th></tr>' + F.map(function (r) { return '<tr><td>' + esc(r.label) + '</td><td class="mono">' + fmt(r.sum) + '</td><td class="mono">' + fmt(r.summary) + '</td><td class="mono ' + (r.diff ? 'bad' : 'good') + '">' + (r.diff ? fmt(r.diff) : 'ties') + '</td></tr>'; }).join('') : '<tr><td>Add the summary-partner K-1 to see footing.</td></tr>';
+}
+function renderAlloc() {
+  var A = state.out.alloc;
+  $('alloc').innerHTML = A.length ? '<tr><th>Partner</th><th>Commitment %</th><th>13H share</th><th>Item J begin</th><th>Item J end</th><th>13H minus Item J end</th></tr>' + A.map(function (a) {
+    return '<tr><td>#' + a.no + ' ' + esc(a.name.slice(0, 40)) + '</td><td class="mono">' + a.commit.toFixed(4) + '%</td><td class="mono">' + a.share13h.toFixed(4) + '%</td><td class="mono">' + (a.jb == null ? '–' : a.jb.toFixed(4) + '%') + '</td><td class="mono">' + a.je.toFixed(4) + '%</td><td class="mono ' + (Math.abs(a.gap) > 0.01 ? 'bad' : 'good') + '">' + (a.gap >= 0 ? '+' : '') + a.gap.toFixed(4) + ' pts</td></tr>';
+  }).join('') : '<tr><td>Commitments were not found in the workbook.</td></tr>';
+}
+function renderChecks() {
+  $('checks').innerHTML = state.out.checks.map(function (c) { return '<div class="chk"><span class="tag ' + (c.ok ? 's-ok' : 's-hi') + '">' + (c.ok ? 'Pass' : 'Fail') + '</span><div>' + esc(c.name) + '<small>' + esc(c.detail) + '</small></div></div>'; }).join('');
+  $('notes').innerHTML = '<h2>Notes</h2>' + (state.out.notes.length ? '<ul>' + state.out.notes.map(function (n) { return '<li>' + esc(n) + '</li>'; }).join('') + '</ul>' : '<p class="note">No parsing notes. Workbook: ' + esc(state.wbName) + '.</p>');
+}
+function renderX() {
+  var ks = Object.keys(state.k1s).map(function (k) { return state.k1s[k]; }).sort(function (a, b) { return (a.partnerNo == null ? 99 : a.partnerNo) - (b.partnerNo == null ? 99 : b.partnerNo); });
+  $('xt').innerHTML = '<tr><th>File</th><th>Partner #</th><th>Name</th><th>TIN</th><th>Entity type</th><th>Pages</th><th>K-3 pages</th><th>Box 5</th><th>Box 11A</th><th>Box 13H</th><th>Box 13AE</th><th>Net income</th></tr>' + ks.map(function (k) {
+    var b = k.boxes;
+    return '<tr><td>' + esc(k.file.slice(0, 18)) + '</td><td>' + (k.partnerNo == null ? (k.isSummary ? 'Summary' : '–') : k.partnerNo) + '</td><td style="text-align:left;white-space:normal;min-width:200px">' + esc(k.name) + '</td><td class="mono">' + esc(k.tin || '–') + '</td><td>' + esc(k.entityType || '–') + '</td><td>' + k.pages + '</td><td>' + k.k3.pages + '</td><td class="mono">' + fmt(b['5']) + '</td><td class="mono">' + fmt(b['11:A']) + '</td><td class="mono">' + fmt(b['13:H']) + '</td><td class="mono">' + fmt(b['13:AE']) + '</td><td class="mono">' + fmt(k.L.ni) + '</td></tr>';
+  }).join('');
+}
+
+$('pick').addEventListener('change', renderT);
+$('onlydiff').addEventListener('click', function () { only = !only; this.setAttribute('aria-pressed', only); renderT(); });
+
+/* tabs */
+var TABS = { f: 'findings', t: 'tie-out', a: 'allocation', c: 'checks', x: 'extracted' };
+function show(k) {
+  tab = k;
+  Array.prototype.forEach.call(document.querySelectorAll('#tabs button'), function (b) { b.setAttribute('aria-selected', b.dataset.t === k ? 'true' : 'false'); });
+  Object.keys(TABS).forEach(function (x) { $('p-' + x).hidden = x !== k; });
+}
+Array.prototype.forEach.call(document.querySelectorAll('#tabs button'), function (b) {
+  b.addEventListener('click', function () { show(b.dataset.t); try { history.replaceState(null, '', '#' + TABS[b.dataset.t]); } catch (e) {} });
+});
+function route() { Object.keys(TABS).forEach(function (k) { if ('#' + TABS[k] === location.hash) show(k); }); }
+window.addEventListener('hashchange', route); route();
+
+/* copy summary */
+$('copyBtn').addEventListener('click', function () {
+  var o = state.out; if (!o) return;
+  var t = 'K-1 review: ' + o.stats.lps + ' LP K-1s, ' + o.stats.tied + ' of ' + o.stats.cells + ' line items tie, ' + o.findings.length + ' findings\n\n' +
+    o.findings.map(function (f) { return f.n + '. [' + SEVL[sevKey[f.sev]] + '] ' + f.title + '\n   Where: ' + f.where + '\n   Evidence: ' + f.ev + '\n   Action: ' + f.act; }).join('\n\n');
+  function fallback() {
+    var ta = document.createElement('textarea'); ta.value = t; ta.style.position = 'fixed'; ta.style.opacity = '0'; document.body.appendChild(ta); ta.select();
+    var ok = false; try { ok = document.execCommand('copy'); } catch (e) {} document.body.removeChild(ta); $('copyMsg').textContent = ok ? 'Copied.' : 'Copy was blocked. Select the findings and copy them manually.';
+  }
+  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(t).then(function () { $('copyMsg').textContent = 'Copied.'; }, fallback); else fallback();
+});
+
+/* service worker only when hosted as an installable app */
+if (window.__PWA && 'serviceWorker' in navigator) { navigator.serviceWorker.register('sw.js').catch(function () {}); }
+renderFiles();
+})();
+</script>
