@@ -1,12 +1,7 @@
-/* Caches the app shell and the three CDN libraries so the desk opens offline after the first visit. */
-var CACHE = 'k1-review-desk-v1';
+/* Caches the app shell and the four bundled libraries so the desk opens offline after the first visit. */
+var CACHE = 'k1-review-desk-v2';
 var SHELL = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
-var LIBS = [
-  'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js',
-  'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js',
-  'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js',
-  'https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js'
-];
+var LIBS = ['./lib/pdf.min.js', './lib/pdf.worker.min.js', './lib/xlsx.full.min.js', './lib/jszip.min.js'];
 self.addEventListener('install', function (e) {
   e.waitUntil(caches.open(CACHE).then(function (c) {
     return c.addAll(SHELL).then(function () { return Promise.all(LIBS.map(function (u) { return c.add(u).catch(function () {}); })); });

@@ -8,7 +8,7 @@ Static web app. Coworkers add the K-1 PDFs (or the delivery zip) and the PE temp
 |---|---|
 | `index.html` | The app and PWA shell (built) |
 | `manifest.webmanifest`, `icon-192.png`, `icon-512.png`, `icon.svg` | Install metadata |
-| `sw.js` | Caches the shell and the three CDN libraries for offline use after first load |
+| `sw.js` | Caches the shell and the four bundled libraries for offline use after first load |
 | `core.js` | Parsing and review checks (source) |
 | `app.src.html` | UI source |
 | `build.py` | `python build.py` rebuilds `index.html` and `artifact.html` from `core.js` and `app.src.html` |
@@ -18,7 +18,7 @@ Static web app. Coworkers add the K-1 PDFs (or the delivery zip) and the PE temp
 
 Serve the folder over HTTPS (an internal web server, SharePoint site pages, Azure Static Web Apps, or GitHub Pages). Service workers and install prompts do not work from `file://` or plain HTTP. Open the URL in Edge or Chrome and use Install app (address bar) or Add to Home Screen.
 
-The app loads pdf.js, SheetJS and JSZip from cdnjs. If your network blocks cdnjs, download those three files, put them in this folder and change the `<script src>` URLs and the `LIBS` list in `sw.js`.
+All libraries (pdf.js, SheetJS, JSZip) are bundled in `lib/`; the app makes no third-party requests. `artifact.html` still loads them from cdnjs.
 
 ## What it reads
 

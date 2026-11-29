@@ -1,4 +1,4 @@
-"""Build artifact.html (fragment for the Artifact tool) and index.html (installable PWA shell) from app.src.html + core.js."""
+"""Build artifact.html (fragment for the Artifact tool, CDN libraries) and index.html (installable PWA shell, self-hosted libraries in lib/) from app.src.html + core.js."""
 import re, pathlib
 here = pathlib.Path(__file__).parent
 src = (here/'app.src.html').read_text(encoding='utf8')
@@ -28,5 +28,8 @@ page = f'''<!doctype html>
 head_part, sep, rest = page.partition('<div class="wrap">')
 page = head_part + '</head>\n<body>\n<div class="wrap">' + rest
 page = page.replace('</head>\n</html>\n', '</body>\n</html>\n')
+# self-hosted build: local libs, no third-party requests
+page = re.sub(r'https://cdnjs\.cloudflare\.com/ajax/libs/[^"]*/([^/"]+)"', r'lib/\1"', page)
+page = re.sub(r'<link rel="stylesheet" href="https://fonts\.googleapis\.com[^>]*>\n', '', page)
 (here/'index.html').write_text(page, encoding='utf8')
 print('built', len(frag), len(page))

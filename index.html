@@ -11,7 +11,6 @@
 <script>window.__PWA = true;</script>
 <style>html{color-scheme:light dark}body{margin:0}</style>
 <meta name="description" content="Upload partner K-1 PDFs and the PE template workbook. The review runs in your browser.">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
 <style>
 /* Layout: one column. Intake panel on top, results below in tabs. */
 :root{
@@ -163,10 +162,10 @@ select{font:inherit;background:var(--surface);color:var(--fg);border:1px solid v
   </section>
 </div>
 
-<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<script src="lib/pdf.min.js"></script>
+<script src="lib/pdf.worker.min.js"></script>
+<script src="lib/xlsx.full.min.js"></script>
+<script src="lib/jszip.min.js"></script>
 <script>
 /* K-1 review: parsing + checks. Pure functions, no DOM. */
 (function (root) {
