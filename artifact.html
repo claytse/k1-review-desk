@@ -95,6 +95,7 @@ select{font:inherit;background:var(--surface);color:var(--fg);border:1px solid v
       <span class="note">or drop them here</span>
     </div>
     <div class="progress" id="prog" hidden><i id="progBar"></i></div>
+    <p class="note" id="progMsg" aria-live="polite" hidden></p>
     <div class="files" id="files"></div>
     <p class="note err" id="loadErr" hidden></p>
   </section>
@@ -608,25 +609,38 @@ function renderFiles() {
     return '<div class="file"><span class="tag ' + cls + '">' + label + '</span><span>' + esc(f.name) + (f.msg ? ' <span class="note">' + esc(f.msg) + '</span>' : '') + '</span><span class="note">' + esc(f.kind) + '</span></div>';
   }).join('');
 }
-function progress(i, n) { $('prog').hidden = false; $('progBar').style.width = Math.round(i / n * 100) + '%'; }
+function progress(i, n, msg) { $('prog').hidden = false; $('progBar').style.width = Math.round(i / n * 100) + '%'; var m = $('progMsg'); if (msg !== undefined) { m.hidden = !msg; m.textContent = msg || ''; } }
+
+function mb(n) { return (n / 1048576).toFixed(n > 10485760 ? 0 : 1) + ' MB'; }
+function tick() { return new Promise(function (r) { setTimeout(r, 0); }); }
+var MAX_PDF = 80 * 1048576, MAX_BOOK = 300 * 1048576;
 
 function expand(files) {
   var list = [];
   return files.reduce(function (p, f) {
     return p.then(function () {
       if (/\.zip$/i.test(f.name) && window.JSZip) {
-        return f.arrayBuffer().then(function (zb) { return JSZip.loadAsync(zb); }).then(function (z) {
+        progress(0, 1, 'Reading ' + f.name + ' (' + mb(f.size) + ')…');
+        return tick().then(function () { return f.arrayBuffer(); }).then(function (zb) {
+          progress(0, 1, 'Opening zip…');
+          return tick().then(function () { return JSZip.loadAsync(zb); });
+        }).then(function (z) {
           var names = Object.keys(z.files).filter(function (n) { return !z.files[n].dir && /\.(pdf|xlsm|xlsx)$/i.test(n); });
+          var total = names.length, k = 0;
           return names.reduce(function (q, n) {
             return q.then(function () {
               var base = n.split(/[\\/]/).pop();
+              progress(k++, total, 'Unpacking ' + k + ' of ' + total + ': ' + base);
               if (/(^|[\\/])Other[\\/]/i.test(n) || /combined/i.test(base)) { list.push({ name: base, skip: 'combined or "Other" package' }); return; }
-              return z.files[n].async('arraybuffer').then(function (buf) { list.push({ name: base, buf: buf }); });
+              var d = z.files[n]._data, size = d && d.uncompressedSize, cap = /\.pdf$/i.test(n) ? MAX_PDF : MAX_BOOK;
+              if (size && size > cap) { list.push({ name: base, skip: mb(size) + ': too large to be a single K-1 or template' }); return; }
+              return tick().then(function () { return z.files[n].async('arraybuffer'); }).then(function (buf) { list.push({ name: base, buf: buf }); });
             });
           }, Promise.resolve());
         });
       }
-      return f.arrayBuffer().then(function (buf) { list.push({ name: f.name, buf: buf }); });
+      progress(0, 1, 'Reading ' + f.name + ' (' + mb(f.size) + ')…');
+      return tick().then(function () { return f.arrayBuffer(); }).then(function (buf) { list.push({ name: f.name, buf: buf }); });
     });
   }, Promise.resolve()).then(function () { return list; });
 }
@@ -642,12 +656,12 @@ function handle(files) {
       var rec = { name: it.name, kind: kind, status: 'work', msg: '' };
       state.files.push(rec);
       chain = chain.then(function () {
-        renderFiles(); progress(i++, n);
+        renderFiles(); progress(i++, n, 'Reading ' + i + ' of ' + n + ': ' + it.name);
         if (it.skip) return setStatus(rec, 'skip', it.skip);
         return (kind === 'PDF' ? readPdf(it, rec) : readBook(it, rec)).catch(function (e) { setStatus(rec, 'err', e && e.message ? e.message : String(e)); });
       });
     });
-    return chain.then(function () { progress(n, n); setTimeout(function () { $('prog').hidden = true; }, 400); analyze(); });
+    return chain.then(function () { progress(n, n, ''); setTimeout(function () { $('prog').hidden = true; }, 400); analyze(); });
   }).catch(function (e) { $('loadErr').hidden = false; $('loadErr').textContent = 'Could not read the upload: ' + e.message; });
 }
 
