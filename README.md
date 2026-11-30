@@ -27,6 +27,12 @@ All libraries (pdf.js, SheetJS, JSZip) are bundled in `lib/`; the app makes no t
 
 A different PDF layout or sheet layout can leave fields blank. The Extracted data tab shows what was read.
 
+- Checkbox marks on the K-1 face (Box G, H1, Box 16, Final K-1) are read from the PDF drawing data, where each X is two crossing strokes. The Final K-1 box position has not been tested against a K-1 that is actually marked Final.
+
+## Checklist tab
+
+Maps the K-1 review checklist to the app. Each item shows Pass, Check (needs a look), Info, or Manual. Manual items need inputs the app does not have: the financial statements, last year K-1s and addresses, the residency report, K-3 checkboxes and BEAM statements. State filing triggers come from partner K-1 addresses, not the residency report.
+
 ## Update the app
 
 Edit `core.js` or `app.src.html`, run `python build.py`, bump `CACHE` in `sw.js`, redeploy.

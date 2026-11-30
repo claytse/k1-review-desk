@@ -109,6 +109,7 @@ select{font:inherit;background:var(--surface);color:var(--fg);border:1px solid v
         <button role="tab" aria-selected="false" data-t="t">Tie-out</button>
         <button role="tab" aria-selected="false" data-t="a">Allocation basis</button>
         <button role="tab" aria-selected="false" data-t="c">Checks run</button>
+        <button role="tab" aria-selected="false" data-t="l">Checklist</button>
         <button role="tab" aria-selected="false" data-t="x">Extracted data</button>
       </nav>
 
@@ -135,6 +136,7 @@ select{font:inherit;background:var(--surface);color:var(--fg);border:1px solid v
       </section>
 
       <section id="p-c" hidden><div class="checks" id="checks"></div><div class="card" style="margin-top:12px" id="notes"></div></section>
+      <section id="p-l" hidden><p class="note" id="clSum" style="margin:0 0 10px"></p><div class="checks" id="cklist"></div></section>
       <section id="p-x" hidden><div class="tablebox"><table id="xt" style="min-width:900px"></table></div>
         <p class="note" style="margin-top:12px">What the reader pulled from each PDF. Form checkboxes (domestic or foreign, general or limited partner, Box 16) are drawn graphics and are not read.</p></section>
     </div>
@@ -247,6 +249,37 @@ function handle(files) {
   }).catch(function (e) { $('loadErr').hidden = false; $('loadErr').textContent = 'Could not read the upload: ' + e.message; });
 }
 
+/* Checkboxes on the K-1 face are drawn as an X (two crossing diagonal strokes). Returns their centres, 0..1 from the top left, or null if the page graphics could not be read. */
+function findMarks(pg, vp) {
+  if (!pdfjsLib.OPS) return Promise.resolve(null);
+  return pg.getOperatorList().then(function (ol) {
+    var O = pdfjsLib.OPS, ctm = [1, 0, 0, 1, 0, 0], stack = [], segs = [];
+    function mul(a, b) { return [a[0] * b[0] + a[1] * b[2], a[0] * b[1] + a[1] * b[3], a[2] * b[0] + a[3] * b[2], a[2] * b[1] + a[3] * b[3], a[4] * b[0] + a[5] * b[2] + b[4], a[4] * b[1] + a[5] * b[3] + b[5]]; }
+    for (var i = 0; i < ol.fnArray.length; i++) {
+      var f = ol.fnArray[i], a = ol.argsArray[i];
+      if (f === O.save) stack.push(ctm.slice());
+      else if (f === O.restore) ctm = stack.pop() || ctm;
+      else if (f === O.transform) ctm = mul(a, ctm);
+      else if (f === O.constructPath) {
+        var ci = 0, pts = [], c = a[1];
+        a[0].forEach(function (op) {
+          if (op === O.moveTo || op === O.lineTo) { pts.push({ x: (c[ci] * ctm[0] + ctm[4]) / vp.width, y: 1 - (c[ci + 1] * ctm[3] + ctm[5]) / vp.height }); ci += 2; }
+          else if (op === O.rectangle) ci += 4; else if (op === O.curveTo) ci += 6; else if (op === O.curveTo2 || op === O.curveTo3) ci += 4;
+        });
+        for (var j = 0; j + 1 < pts.length; j++) {
+          var dx = Math.abs(pts[j + 1].x - pts[j].x), dy = Math.abs(pts[j + 1].y - pts[j].y);
+          if (dx > 0.002 && dy > 0.002 && dx < 0.03 && dy < 0.03) segs.push({ x: (pts[j].x + pts[j + 1].x) / 2, y: (pts[j].y + pts[j + 1].y) / 2 });
+        }
+      }
+    }
+    var marks = [];
+    segs.forEach(function (s1, i1) { // an X has two diagonals sharing a centre
+      if (segs.some(function (s2, i2) { return i2 !== i1 && Math.abs(s2.x - s1.x) < 0.003 && Math.abs(s2.y - s1.y) < 0.003; }) && !marks.some(function (m) { return Math.abs(m.x - s1.x) < 0.01 && Math.abs(m.y - s1.y) < 0.01; })) marks.push({ x: s1.x, y: s1.y });
+    });
+    return marks;
+  }).catch(function () { return null; });
+}
+
 function readPdf(it, rec) {
   return pdfjsLib.getDocument({ data: new Uint8Array(it.buf), useSystemFonts: true }).promise.then(function (doc) {
     if (doc.numPages > 40) return setStatus(rec, 'skip', doc.numPages + ' pages: looks like a combined package');
@@ -256,8 +289,10 @@ function readPdf(it, rec) {
         return doc.getPage(n).then(function (pg) {
           var vp = pg.getViewport({ scale: 1 });
           return pg.getTextContent().then(function (tc) {
-            var items = tc.items.filter(function (t) { return t.str && t.str.trim(); }).map(function (t) { return { s: t.str, x: t.transform[4] / vp.width, y: 1 - t.transform[5] / vp.height }; });
-            pages.push({ items: items, text: tc.items.map(function (t) { return t.str; }).filter(function (s) { return s.trim(); }).join('\n') });
+            return (n === 1 ? findMarks(pg, vp) : Promise.resolve(null)).then(function (marks) { return { tc: tc, marks: marks }; });
+          }).then(function (r) {
+            var tc = r.tc, items = tc.items.filter(function (t) { return t.str && t.str.trim(); }).map(function (t) { return { s: t.str, x: t.transform[4] / vp.width, y: 1 - t.transform[5] / vp.height }; });
+            pages.push({ items: items, marks: r.marks, text: tc.items.map(function (t) { return t.str; }).filter(function (s) { return s.trim(); }).join('\n') });
           });
         });
       });
@@ -305,7 +340,7 @@ function analyze() {
   var S = out.stats;
   $('stats').innerHTML = [[S.k1s, 'K-1s read'], [S.lps, 'LP K-1s'], [S.tied + ' / ' + S.cells, 'line items tie'], [out.findings.length, 'findings'], [out.checks.filter(function (c) { return c.ok; }).length + ' / ' + out.checks.length, 'checks pass']]
     .map(function (s) { return '<div class="stat"><b>' + esc(s[0]) + '</b><span>' + s[1] + '</span></div>'; }).join('');
-  renderSev(); renderF(); renderPick(); renderT(); renderFoot(); renderAlloc(); renderChecks(); renderX();
+  renderSev(); renderF(); renderPick(); renderT(); renderFoot(); renderAlloc(); renderChecks(); renderCL(); renderX();
 }
 
 function renderSev() {
@@ -354,6 +389,19 @@ function renderAlloc() {
     return '<tr><td>#' + a.no + ' ' + esc(a.name.slice(0, 40)) + '</td><td class="mono">' + a.commit.toFixed(4) + '%</td><td class="mono">' + a.share13h.toFixed(4) + '%</td><td class="mono">' + (a.jb == null ? '–' : a.jb.toFixed(4) + '%') + '</td><td class="mono">' + a.je.toFixed(4) + '%</td><td class="mono ' + (Math.abs(a.gap) > 0.01 ? 'bad' : 'good') + '">' + (a.gap >= 0 ? '+' : '') + a.gap.toFixed(4) + ' pts</td></tr>';
   }).join('') : '<tr><td>Commitments were not found in the workbook.</td></tr>';
 }
+function renderCL() {
+  var cl = (state.out && state.out.checklist) || [], cnt = { pass: 0, flag: 0, manual: 0, info: 0 };
+  var TAG = { pass: ['s-ok', 'Pass'], flag: ['s-med', 'Check'], manual: ['s-n', 'Manual'], info: ['s-low', 'Info'] };
+  cl.forEach(function (c) { cnt[c.status]++; });
+  $('clSum').textContent = cl.length + ' checklist items: ' + cnt.pass + ' pass, ' + cnt.flag + ' to check, ' + cnt.info + ' for information, ' + cnt.manual + ' manual (need the FS, last year K-1s, the residency report or a visual check).';
+  var h = '', grp = '';
+  cl.forEach(function (c) {
+    if (c.grp !== grp) { grp = c.grp; h += '<h2 style="margin:14px 0 4px;font-size:15px">' + esc(grp) + '</h2>'; }
+    var t = TAG[c.status];
+    h += '<div class="chk"><span class="tag ' + t[0] + '">' + t[1] + '</span><div>' + esc(c.n + '. ' + c.text) + '<small>' + esc(c.detail) + '</small></div></div>';
+  });
+  $('cklist').innerHTML = h || '<p class="note">Run a review to see the checklist.</p>';
+}
 function renderChecks() {
   $('checks').innerHTML = state.out.checks.map(function (c) { return '<div class="chk"><span class="tag ' + (c.ok ? 's-ok' : 's-hi') + '">' + (c.ok ? 'Pass' : 'Fail') + '</span><div>' + esc(c.name) + '<small>' + esc(c.detail) + '</small></div></div>'; }).join('');
   $('notes').innerHTML = '<h2>Notes</h2>' + (state.out.notes.length ? '<ul>' + state.out.notes.map(function (n) { return '<li>' + esc(n) + '</li>'; }).join('') + '</ul>' : '<p class="note">No parsing notes. Workbook: ' + esc(state.wbName) + '.</p>');
@@ -370,7 +418,7 @@ $('pick').addEventListener('change', renderT);
 $('onlydiff').addEventListener('click', function () { only = !only; this.setAttribute('aria-pressed', only); renderT(); });
 
 /* tabs */
-var TABS = { f: 'findings', t: 'tie-out', a: 'allocation', c: 'checks', x: 'extracted' };
+var TABS = { f: 'findings', t: 'tie-out', a: 'allocation', c: 'checks', l: 'checklist', x: 'extracted' };
 function show(k) {
   tab = k;
   Array.prototype.forEach.call(document.querySelectorAll('#tabs button'), function (b) { b.setAttribute('aria-selected', b.dataset.t === k ? 'true' : 'false'); });

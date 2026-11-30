@@ -45,6 +45,30 @@ function parseK1(pages) {
   var et = p1.filter(function (i) { return i.x > 0.26 && i.x < 0.5 && i.y > 0.505 && i.y < 0.525 && !/What type|^\.+$/.test(i.s); });
   r.entityType = et.map(function (i) { return i.s.trim(); }).join(' ');
 
+  // Checkbox marks (X drawn as two crossing lines), found by the reader from the page graphics
+  var mk = pages[0].marks;
+  function hasMark(x, y, tol) { return (mk || []).some(function (m) { return Math.abs(m.x - x) <= (tol || 0.02) && Math.abs(m.y - y) <= (tol || 0.012); }); }
+  r.marks = mk ? { gp: hasMark(0.101, 0.432), lp: hasMark(0.301, 0.432), dom: hasMark(0.101, 0.463), foreign: hasMark(0.301, 0.463),
+    final: hasMark(0.532, 0.054, 0.015), amended: hasMark(0.661, 0.054, 0.015), box16: hasMark(0.9245, 0.233) } : null;
+  // IRS center, fund address and partner address lines
+  var im = p1.filter(function (i) { return i.x > 0.2 && i.x < 0.5 && i.y > 0.292 && i.y < 0.308 && !/IRS center/.test(i.s); });
+  r.irs = im.length ? im[0].s.trim() : '';
+  function rows(arr) {
+    var rr = [];
+    arr.sort(function (a, b) { return a.y - b.y || a.x - b.x; }).forEach(function (i) {
+      var last = rr[rr.length - 1];
+      if (last && Math.abs(last.y - i.y) < 0.006) last.t += ' ' + i.s.trim(); else rr.push({ y: i.y, t: i.s.trim() });
+    });
+    return rr.map(function (x) { return x.t.replace(/\s+/g, ' '); }).filter(Boolean);
+  }
+  var fa = rows(p1.filter(function (i) { return i.x > 0.09 && i.x < 0.5 && i.y > 0.245 && i.y < 0.292 && !/^B\b|Partnership’s name|Partnership's name/.test(i.s); }));
+  r.fundAddr = fa.join(', ');
+  var al = rows(p1.filter(function (i) { return i.x > 0.09 && i.x < 0.52 && i.y > 0.379 && i.y < 0.432 && !/^Name, address|General partner|member|Limited partner/.test(i.s); }));
+  r.lines = al;
+  var last = al[al.length - 1] || '', usm = last.match(/\b([A-Z]{2})\s+(\d{4,5})(?:-\d{4})?\s*$/);
+  var fgn = /\b(CANADA|SINGAPORE|CAYMAN|GUERNSEY|JERSEY|BERMUDA|LUXEMBOURG|IRELAND|KINGDOM|GERMANY|FRANCE|JAPAN|CHINA|HONG KONG|AUSTRALIA|SWITZERLAND|NETHERLANDS|BAHAMAS|BRITISH VIRGIN|ISLANDS|ABU DHABI|EMIRATES|KOREA|INDIA|ISRAEL|NORWAY|SWEDEN|DENMARK|FINLAND|SPAIN|ITALY|MEXICO|BRAZIL|QATAR|KUWAIT|SAUDI)\b/i.test(last) && !usm;
+  r.addr = al.length ? { line: last, us: !!usm, state: usm ? usm[1] : '', zip: usm ? usm[2] : '', foreign: fgn || (!usm && /UNITED STATES|\bUSA\b/i.test(last) === false && /[A-Z]{3,}\s*$/.test(last) && !/\d$/.test(last)) } : null;
+
   // Part III amounts, assigned to the nearest box number or code above
   var mid = [], right = [];
   p1.forEach(function (i) {
@@ -406,6 +430,134 @@ function runChecks(k1s, wb) {
     check('Allocation Values UBTI ties to A100', !bad.length, bad.join('; '));
   }
   check('Statement and K-3 pages present for each LP', lps.length > 0 && lps.every(function (k) { return k.k3.pages > 0; }), lps.length + ' LP K-1s');
+  /* ---------- review checklist coverage ---------- */
+  var CL = [];
+  function item(grp, n, text, status, detail) { CL.push({ grp: grp, n: n, text: text, status: status, detail: detail || '' }); }
+  function names(arr) { return arr.map(function (k) { return '#' + k.partnerNo; }).join(', '); }
+  var all = members.slice().sort(function (a, b) { return a.partnerNo - b.partnerNo; });
+  var withMarks = all.filter(function (k) { return k.marks; });
+  var marksOk = all.length > 0 && withMarks.length === all.length;
+  var noMarks = 'Checkbox marks were not read from the PDF; check by eye.';
+
+  // Summary K-1
+  var tieDiffs = out.tie.reduce(function (s, t) { return s + t.rows.filter(function (r) { return r.diff; }).length; }, 0);
+  item('Summary K-1', '1', 'Tie out each number on the K-1 to the Book-To-Tax; total taxable and each line item to the dollar', cells ? (tieDiffs ? 'flag' : 'pass') : 'manual',
+    cells ? (cells - tieDiffs) + ' of ' + cells + ' line items tie to A100. See Tie-out tab.' : 'No A100 data read.');
+  item('Summary K-1', '2', 'Book capital items on page 2 (contributions, withdrawals, accrued withdrawals, ending book basis) tie to the FS', 'manual',
+    'The financial statements are not an input. Item L is in the Extracted data tab for comparison.');
+  var eins = {}, addrs = {};
+  all.concat(summary ? [summary] : []).forEach(function (k) { if (k.ein) eins[k.ein] = 1; if (k.fundAddr) addrs[k.fundAddr] = 1; });
+  var einList = Object.keys(eins), addrList = Object.keys(addrs);
+  var einBad = einList.some(function (e) { return !/^\d{2}-\d{7}$/.test(e) || /^0+$/.test(e.replace('-', '')); });
+  if (einList.length) {
+    var s3 = einList.length === 1 && addrList.length === 1 && !einBad;
+    item('Summary K-1', '3', "Fund's tax ID and fund address are correct", s3 ? 'info' : 'flag',
+      (s3 ? 'Consistent on every K-1: EIN ' + einList[0] + '; ' + addrList[0] + '. Confirm against the fund records.' : 'EIN or address differs between K-1s: ' + einList.join(', ') + ' | ' + addrList.join(' | ')));
+    if (!s3) add('high', 'Fund EIN or address differs between K-1s', 'K-1 Item A / B', 'EINs: ' + einList.join(', ') + '. Addresses: ' + addrList.join(' | ') + '.', 'Correct the fund setup so every K-1 shows the same EIN and address.');
+  } else item('Summary K-1', '3', "Fund's tax ID and fund address are correct", 'manual', 'Fund EIN was not read.');
+  var irsBad = all.filter(function (k) { return k.irs && !/^E-?FILE$/i.test(k.irs); });
+  var irsMissing = all.filter(function (k) { return !k.irs; });
+  item('Summary K-1', '4', 'IRS center should be EFILE', !all.length ? 'manual' : irsBad.length ? 'flag' : irsMissing.length ? 'manual' : 'pass',
+    irsBad.length ? 'Item C reads "' + irsBad[0].irs + '" on ' + names(irsBad) : irsMissing.length ? 'Item C not read on ' + names(irsMissing) : 'Item C reads EFILE on all ' + all.length + ' K-1s.');
+  if (irsBad.length) add('med', 'IRS center is not EFILE', 'K-1 Item C', 'Item C reads "' + irsBad[0].irs + '" on ' + names(irsBad) + '.', 'Set the IRS center to EFILE.');
+  var begBad = F.filter(function (f) { return /^Beginning capital is not the 2024 ending/.test(f.title); });
+  item('Summary K-1', '5', 'Beginning tax basis, 704(c) Item N and nonrecourse tie to last year K-1s', wb.pyEnd && Object.keys(wb.pyEnd).length ? (begBad.length ? 'flag' : 'pass') : 'manual',
+    (Object.keys(wb.pyEnd || {}).length ? 'Beginning capital ' + (begBad.length ? 'differs from 2024 ending for ' + begBad.length + ' partner(s). ' : 'ties to the 2024 ending for each partner. ') : 'No 2024 capital data read. ') + 'Item N (704(c)) and beginning liabilities are not in the workbook; check them against the 2024 K-1s.');
+  var k3ni = lps.filter(function (k) { return k.k3.pages && k.L.ni && (k.k3.text || '').indexOf(fmt(k.L.ni)) < 0; });
+  item('Summary K-1', '9', 'K-3 Part II line 55 net income ties to the K-1 taxable income, excluding foreign taxes', !lps.length ? 'manual' : !lps.every(function (k) { return k.k3.pages; }) ? 'flag' : k3ni.length ? 'flag' : 'pass',
+    !lps.length ? 'No LP K-1s read.' : k3ni.length ? 'Item L net income not found in the K-3 of ' + names(k3ni) : 'Item L net income appears in the K-3 text of every LP. Confirm it is line 55 and excludes foreign taxes.');
+  var foreignTax = all.filter(function (k) { return (k.boxes['21'] || 0) !== 0; });
+  var hasK3 = all.filter(function (k) { return k.k3.pages; });
+  item('Summary K-1', '10', 'K-3 foreign interest, dividends and taxes broken out by country code; attach the BEAM Part II statement (3020101.Ptr.2021.K3-II-1)', 'manual',
+    (hasK3.length ? 'K-3 pages found on ' + hasK3.length + ' K-1s. ' : 'No K-3 pages read. ') + 'Country codes and the BEAM statement need a visual check.');
+  var p3 = hasK3.filter(function (k) { return /Part III\s+Other Information for Preparation/.test(k.k3.text || ''); });
+  item('Summary K-1', '11', 'K-3 Part III assets are in the proper buckets', 'manual', 'Part III is present on ' + p3.length + ' of ' + hasK3.length + ' K-3s. Bucket placement needs a visual check.');
+  item('Summary K-1', '12', 'K-3 Part I Box 5: mark passive income if any; attach the BEAM statement (3010502.Ptr.2022.K3-I-5 Worksheet 1 Only)', 'manual', 'Checkboxes on K-3 pages are not read.');
+  item('Summary K-1', '13', 'K-3 Part III: mark PAID if there are foreign taxes', 'manual',
+    foreignTax.length ? 'Box 21 foreign taxes are present on ' + names(foreignTax) + '. Confirm Paid is marked.' : 'No Box 21 foreign taxes on the K-1 faces. Confirm none are reported on the K-3.');
+
+  // Individual K-1s
+  var sample = [];
+  if (all.length) {
+    var seen = {};
+    function pick(k, why) { if (k && !seen[k.partnerNo]) { seen[k.partnerNo] = 1; sample.push('#' + k.partnerNo + ' (' + why + ')'); } }
+    gp.forEach(function (k) { pick(k, 'GP'); });
+    pick(lps[0], 'first'); pick(lps[lps.length - 1], 'last');
+    var byType = {};
+    lps.forEach(function (k) { var t = (k.entityType || 'type not read').toUpperCase(); if (!byType[t]) { byType[t] = 1; pick(k, t.toLowerCase()); } });
+    lps.slice().sort(function (a, b) { return Math.abs(b.L.end || 0) - Math.abs(a.L.end || 0); }).slice(0, 2).forEach(function (k) { pick(k, 'large'); });
+  }
+  item('Individual K-1s', '1', 'Tie out every number on a sample of K-1s: GP, first and last partner, each entity type, large investors', all.length ? 'info' : 'manual',
+    all.length ? 'Suggested sample: ' + sample.join('; ') + '. The tie-out tab already covers every LP line item.' : 'No K-1s read.');
+  var tinBad = all.filter(function (k) { return !k.tin || /^0+$/.test(k.tin.replace(/-/g, '')); });
+  item('Individual K-1s', '3', 'Each investor has a Tax ID and the address matches last year', !all.length ? 'manual' : tinBad.length ? 'flag' : 'manual',
+    (tinBad.length ? 'Missing or placeholder TIN on ' + names(tinBad) + '. ' : 'All investors have a TIN. ') + 'Address versus last year is not in the workbook; check it against the 2024 K-1s.');
+  item('Individual K-1s', '4', 'No addresses cut off (use the 5-line print option in AMP)', 'manual', 'Check the Extracted data tab or the PDF for truncated lines.');
+  var zipBad = [];
+  all.forEach(function (k) { if (k.addr && k.addr.us && k.addr.zip && k.addr.zip.length === 4) zipBad.push(k); });
+  var addrRead = all.filter(function (k) { return k.addr; });
+  item('Individual K-1s', '5', 'Zip codes not truncated (a leading zero lost, 07030 shown as 7030)', !all.length ? 'manual' : zipBad.length ? 'flag' : 'pass',
+    zipBad.length ? '4-digit US zip on ' + zipBad.map(function (k) { return '#' + k.partnerNo + ' (' + k.addr.zip + ')'; }).join(', ') : 'No 4-digit US zip codes found on ' + addrRead.length + ' K-1 address blocks.');
+  zipBad.forEach(function (k) { add('med', 'Zip code looks truncated (#' + k.partnerNo + ')', k.name, 'US address shows zip "' + k.addr.zip + '" (' + k.addr.line + ').', 'Add the leading zero and recheck the address.'); });
+  var h1None = [], h1Both = [], h1Mismatch = [];
+  withMarks.forEach(function (k) {
+    var m = k.marks;
+    if (!m.dom && !m.foreign) h1None.push(k); else if (m.dom && m.foreign) h1Both.push(k);
+    else if (k.addr && ((k.addr.us && m.foreign) || (k.addr.foreign && m.dom))) h1Mismatch.push(k);
+  });
+  item('Individual K-1s', '6', 'Each K-1 is marked Domestic or Foreign in Box H1', !marksOk ? 'manual' : (h1None.length || h1Both.length || h1Mismatch.length) ? 'flag' : 'pass',
+    !marksOk ? noMarks : (h1None.length ? 'No H1 mark on ' + names(h1None) + '. ' : '') + (h1Both.length ? 'Both marked on ' + names(h1Both) + '. ' : '') + (h1Mismatch.length ? 'H1 disagrees with the address country on ' + names(h1Mismatch) + '. ' : '') ||
+      'H1 marked on all ' + all.length + ' K-1s (' + withMarks.filter(function (k) { return k.marks.foreign; }).length + ' foreign), consistent with the address.');
+  if (marksOk && !(h1None.length || h1Both.length || h1Mismatch.length)) CL[CL.length - 1].detail = 'H1 marked on all ' + all.length + ' K-1s (' + withMarks.filter(function (k) { return k.marks.foreign; }).length + ' foreign) and consistent with the address country.';
+  h1None.concat(h1Both).concat(h1Mismatch).forEach(function (k) { add('med', 'Box H1 issue (#' + k.partnerNo + ')', k.name, h1None.indexOf(k) >= 0 ? 'Neither Domestic nor Foreign is marked.' : h1Both.indexOf(k) >= 0 ? 'Both Domestic and Foreign are marked.' : 'H1 does not match the address country (' + (k.addr && k.addr.line) + ').', 'Mark H1 to match the partner.'); });
+  var gBad = [];
+  withMarks.forEach(function (k) {
+    var isGp = gp.indexOf(k) >= 0, m = k.marks;
+    if ((isGp && !m.gp) || (!isGp && !m.lp) || (m.gp && m.lp)) gBad.push(k);
+  });
+  item('Individual K-1s', '7', 'GP marked as GP and all limited partners marked LP in Box G', !marksOk || !gp.length ? 'manual' : gBad.length ? 'flag' : 'pass',
+    !marksOk ? noMarks : !gp.length ? 'No GP K-1 identified.' : gBad.length ? 'Box G is wrong or blank on ' + names(gBad) : 'Box G agrees with the partner role on all ' + all.length + ' K-1s (' + gp.length + ' GP, ' + lps.length + ' LP).');
+  gBad.forEach(function (k) { add('med', 'Box G mark is wrong (#' + k.partnerNo + ')', k.name, 'Box G ' + (k.marks.gp ? 'GP' : k.marks.lp ? 'LP' : 'blank') + ' but the partner is treated as ' + (gp.indexOf(k) >= 0 ? 'the GP' : 'an LP') + '.', 'Correct Box G.'); });
+  var dre = all.filter(function (k) { return /DISREGARDED|\bDRE\b/i.test(k.entityType || ''); });
+  item('Individual K-1s', '8', 'All DREs marked in Box H2 with information populating', dre.length ? 'manual' : all.length ? 'pass' : 'manual',
+    dre.length ? 'Entity type suggests a disregarded entity on ' + names(dre) + '; check H2.' : 'No partner entity type reads as a disregarded entity.');
+  var finals = all.filter(function (k) { return k.marks && k.marks.final; });
+  var finBadCap = finals.filter(function (k) { return (k.L.end || 0) !== 0; });
+  item('Individual K-1s', '9', 'Investors with ending book capital and CY accrued withdrawals are not marked final; ending tax basis shown on the face', marksOk ? (finBadCap.length ? 'flag' : 'info') : 'manual',
+    !marksOk ? noMarks : finBadCap.length ? 'Marked Final with ending capital on ' + names(finBadCap) : (finals.length ? 'Final K-1 marked on ' + names(finals) + ' with zero ending capital. ' : 'No K-1 is marked Final. ') + 'Accrued withdrawals are not an input; confirm none apply.');
+  finBadCap.forEach(function (k) { add('high', 'Final K-1 marked but capital remains (#' + k.partnerNo + ')', k.name, 'Item L ending capital is ' + fmt(k.L.end) + '.', 'Unmark Final or correct the capital.'); });
+  var finLiab = finals.filter(function (k) { return Object.keys(k.liab || {}).some(function (c) { return (k.liab[c].end || 0) !== 0; }); });
+  item('Individual K-1s', '10', 'All final-year partners have zero ending liabilities', marksOk ? (finLiab.length ? 'flag' : 'pass') : 'manual',
+    !marksOk ? noMarks : finLiab.length ? 'Ending liabilities on a Final K-1: ' + names(finLiab) : finals.length ? 'Final partners have zero ending liabilities.' : 'No Final K-1s to test.');
+  finLiab.forEach(function (k) { add('med', 'Final K-1 has ending liabilities (#' + k.partnerNo + ')', k.name, 'Part K1 ending liabilities are not zero.', 'Zero the ending liabilities on final K-1s.'); });
+  item('Individual K-1s', '11', 'Feeder funds: mark the lower-tier liabilities box (K2) when liabilities come from the master fund', 'manual', 'Applies to feeder funds only. Not tested.');
+  var redeemed = lps.filter(function (k) { return k.marks && (k.L.beg || 0) !== 0 && (k.L.end || 0) === 0 && !k.marks.final; });
+  item('Individual K-1s', '12', 'Final box marked for PY accrued withdrawals or full redemptions with no accrued withdrawals; accrued withdrawals show only line 19A', marksOk ? (redeemed.length ? 'flag' : 'info') : 'manual',
+    !marksOk ? noMarks : redeemed.length ? 'Beginning capital but zero ending capital and no Final mark on ' + names(redeemed) : 'No full redemptions found without a Final mark. Prior-year accrued withdrawals are not an input; confirm none apply.');
+  redeemed.forEach(function (k) { add('med', 'Full redemption without a Final mark (#' + k.partnerNo + ')', k.name, 'Beginning capital ' + fmt(k.L.beg) + ' and ending capital 0, but Final K-1 is not marked.', 'Mark Final or explain.'); });
+  var b16 = all.filter(function (k) { return k.marks && ((k.k3.pages > 0) !== !!k.marks.box16); });
+  item('Individual K-1s', '15', 'Box 16 is marked if a K-3 is attached', marksOk ? (b16.length ? 'flag' : 'pass') : 'manual',
+    !marksOk ? noMarks : b16.length ? 'Box 16 and K-3 pages disagree on ' + names(b16) : 'Box 16 matches the K-3 attachment on all ' + all.length + ' K-1s.');
+  b16.forEach(function (k) { add('med', 'Box 16 does not match K-3 (#' + k.partnerNo + ')', k.name, 'Box 16 is ' + (k.marks.box16 ? 'marked' : 'blank') + ' and ' + k.k3.pages + ' K-3 page(s) were found.', 'Mark Box 16 only when a K-3 is attached.'); });
+  item('Individual K-1s', '17', 'K-3 is marked final if the K-1 is marked final', marksOk ? (finals.length ? 'manual' : 'pass') : 'manual',
+    !marksOk ? noMarks : finals.length ? 'Final K-1 on ' + names(finals) + '; check the K-3 final box.' : 'No K-1 is marked Final, so no final K-3 is expected.');
+
+  // State filings from partner addresses
+  var RULE = { CA: 'gp', FL: 'gp', NE: 'gp', GA: 'any', NJ: 'any', OR: 'any', HI: 'ind', MO: 'ind', IN: 'its', NY: 'its', WV: 'its', PA: 'its' };
+  var STN = { CA: 'California', FL: 'Florida', GA: 'Georgia', HI: 'Hawaii', IN: 'Indiana', MO: 'Missouri', NE: 'Nebraska', NJ: 'New Jersey', NY: 'New York', OR: 'Oregon', PA: 'Pennsylvania', WV: 'West Virginia' };
+  var trig = {};
+  all.forEach(function (k) {
+    if (!k.addr || !k.addr.us || !RULE[k.addr.state]) return;
+    var t = (k.entityType || ''), cls = /INDIVIDUAL|NATURAL/i.test(t) ? 'ind' : /TRUST/i.test(t) ? 'trust' : /ESTATE/i.test(t) ? 'estate' : 'other';
+    var isGp = gp.indexOf(k) >= 0, r = RULE[k.addr.state], hit = r === 'any' || (r === 'gp' && isGp) || (r === 'ind' && cls === 'ind') || (r === 'its' && (cls === 'ind' || cls === 'trust' || cls === 'estate'));
+    var unsure = !t && r !== 'any' && r !== 'gp';
+    if (hit || unsure) (trig[k.addr.state] = trig[k.addr.state] || []).push('#' + k.partnerNo + (unsure ? ' (entity type not read)' : ''));
+  });
+  var trigStates = Object.keys(trig);
+  item('State filings', '14', 'Residency report: state K-1s to add (NJ, PA, etc.)', !addrRead.length ? 'manual' : trigStates.length ? 'flag' : 'pass',
+    !addrRead.length ? 'Partner addresses were not read.' : trigStates.length ? trigStates.map(function (s) { return STN[s] + ' (' + trig[s].join(', ') + ')'; }).join('; ') + ' may require a state filing.' : 'No partner has a US address in a state on the checklist (CA, FL, GA, HI, IN, MO, NE, NJ, NY, OR, PA, WV). Based on K-1 addresses, not the residency report; DREs owned by a PA resident are not tested.');
+  trigStates.forEach(function (s) { add('med', STN[s] + ' state filing may be required', 'Partner ' + trig[s].join(', '), 'Resident partner(s) in ' + STN[s] + ' per the K-1 address.', 'Confirm the filing requirement and add the state K-1.'); });
+  out.checklist = CL;
   var rank = { high: 0, med: 1, low: 2 };
   F.sort(function (a, b) { return rank[a.sev] - rank[b.sev]; });
   F.forEach(function (f, i) { f.n = i + 1; });
