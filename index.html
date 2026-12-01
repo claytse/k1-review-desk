@@ -376,6 +376,7 @@ function parseAlloc(S) {
   var c = {
     b5: cols(/^5 Interest income/, line, TD)[0], b11: cols(/^11A Other portfolio/, line, TD)[0], b13h: cols(/^13H Investment interest/, line, TD)[0],
     b13ae: cols(/^13AE Deductions-portfolio/, line, TD), a20: cols(/^20A Investment income/, line)[0],
+    txC: cols(/^Line 2[ab] - Capital contributed/, line, /^Tax_Cont$/), txD: cols(/^Line 6[ab] - Distributions/, line, /^Tax_Dist$/),
     beg: cols(/^Tax_Cap_Open$/, code)[0], end: cols(/^Tax_Cap_End$/, code)[0], book: cols(/^BK_Cap_End$/, code)[0],
     ni: cols(/^Line 3 - Net income/, line, /^Taxable_Inc_Total$/)[0],
     pb: cols(/^Opening%/, line)[0], pe: cols(/^Ending%/, line)[0],
@@ -390,6 +391,7 @@ function parseAlloc(S) {
       b5: nv(row[c.b5]), b11: nv(row[c.b11]), b13h: -nv(row[c.b13h]), b13ae: -c.b13ae.reduce(function (s, k) { return s + nv(row[k]); }, 0),
       a20: nv(row[c.a20]), u5: nv(row[c.u5]), u13h: -nv(row[c.u13h]), u13ae: -nv(row[c.u13ae]),
       beg: nv(row[c.beg]), ni: nv(row[c.ni]), end: nv(row[c.end]), book: nv(row[c.book]),
+      txC: c.txC.length ? c.txC.reduce(function (t, k) { return t + nv(row[k]); }, 0) : null, txD: c.txD.length ? c.txD.reduce(function (t, k) { return t + nv(row[k]); }, 0) : null,
       pb: nv(row[c.pb]) * 100, pe: nv(row[c.pe]) * 100, liabBeg: nv(row[c.liabBeg]), liabEnd: nv(row[c.liabEnd]), j: Math.abs(nv(row[b2]))
     };
   }
@@ -670,8 +672,25 @@ function runChecks(k1s, wb) {
   var tieDiffs = out.tie.reduce(function (s, t) { return s + t.rows.filter(function (r) { return r.diff; }).length; }, 0);
   item('Summary K-1', '1', 'Tie out each number on the K-1 to the Book-To-Tax; total taxable and each line item to the dollar', cells ? (tieDiffs ? 'flag' : 'pass') : 'manual',
     cells ? (cells - tieDiffs) + ' of ' + cells + ' line items tie to ' + SRC + '. See Tie-out tab.' : 'No ' + SRC + ' data read.');
-  item('Summary K-1', '2', 'Book capital items on page 2 (contributions, withdrawals, accrued withdrawals, ending book basis) tie to the FS', 'manual',
-    'The financial statements are not an input. Item L is in the Extracted data tab for comparison.');
+  var capBad = [], capN = 0, capOk = wb.src === 'Alloc_Sht';
+  if (capOk) {
+    var capSet = all.concat(summary ? [summary] : []);
+    capSet.forEach(function (k) {
+      var a = k.isSummary ? wb.a100.total : wb.a100.rows[k.partnerNo];
+      if (!a || a.txC === null || a.txC === undefined) return;
+      capN++;
+      var d = [];
+      if ((k.L.contrib || 0) !== a.txC) d.push('contributions ' + fmt(k.L.contrib || 0) + ' vs ' + fmt(a.txC));
+      if (Math.abs(k.L.dist || 0) !== Math.abs(a.txD || 0)) d.push('withdrawals ' + fmt(k.L.dist || 0) + ' vs ' + fmt(a.txD || 0));
+      if ((k.L.end || 0) !== a.end) d.push('ending tax capital ' + fmt(k.L.end || 0) + ' vs ' + fmt(a.end));
+      if (d.length) capBad.push({ k: k, d: d });
+    });
+  }
+  item('Summary K-1', '2', 'Tax capital items on page 2 (contributions, withdrawals, ending tax basis) tie to Alloc_Sht', !capOk || !capN ? 'manual' : capBad.length ? 'flag' : 'pass',
+    !capOk ? 'Alloc_Sht was not read, so the tax capital columns are not available.' : !capN ? 'No Alloc_Sht tax contribution or distribution columns were found.' :
+    capBad.length ? capBad.map(function (x) { return (x.k.isSummary ? 'Summary' : 'partner ' + x.k.partnerNo) + ': ' + x.d.join('; '); }).join(' | ') :
+    'Item L contributions, withdrawals and ending tax capital agree with Alloc_Sht for ' + capN + ' K-1s (including the summary).' + (all.every(function (k) { var a = wb.a100.rows[k.partnerNo]; return a && !a.txC && !a.txD; }) ? ' Contributions and withdrawals are zero for the year, so only ending tax capital is a real test.' : ''));
+  capBad.forEach(function (x) { add('high', 'Item L tax capital does not tie to Alloc_Sht (' + (x.k.isSummary ? 'Summary' : 'partner ' + x.k.partnerNo) + ')', x.k.name, x.d.join('; ') + '.', 'Reconcile Item L to the Alloc_Sht Tax_Cont, Tax_Dist and Tax_Cap_End columns.'); });
   var eins = {}, addrs = {};
   all.concat(summary ? [summary] : []).forEach(function (k) { if (k.ein) eins[k.ein] = 1; if (k.fundAddr) addrs[k.fundAddr] = 1; });
   var einList = Object.keys(eins), addrList = Object.keys(addrs);
