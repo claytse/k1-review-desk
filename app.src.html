@@ -125,7 +125,7 @@ select{font:inherit;background:var(--surface);color:var(--fg);border:1px solid v
           <button class="chip" id="onlydiff" aria-pressed="false" type="button">Show differences only</button>
         </div>
         <div class="tablebox"><table id="tie"></table></div>
-        <p class="note" style="margin-top:12px">Difference is K-1 minus workpaper (A100). Red cells are exceptions.</p>
+        <p class="note" style="margin-top:12px">Difference is K-1 minus workpaper (Alloc_Sht, or A100 if that sheet is missing). Red cells are exceptions.</p>
         <h2 style="margin-top:20px">Six LP K-1s versus the summary K-1</h2>
         <div class="tablebox" style="margin-top:8px"><table id="foot"></table></div>
       </section>
@@ -145,7 +145,7 @@ select{font:inherit;background:var(--surface);color:var(--fg);border:1px solid v
   <section class="card" id="scope">
     <h2>What this review covers</h2>
     <ul>
-      <li>K-1 face and UBTI statement against A100, by partner and in total.</li>
+      <li>K-1 face and UBTI statement against Alloc_Sht (A100 as fallback), by partner and in total.</li>
       <li>LP K-1s footed to the summary K-1; Item L roll; Item J sums; beginning capital against the 2024 ending balance.</li>
       <li>TIN placeholders, statement totals against the face, Box 20 statements, and K-3 presence.</li>
       <li>Workbook items: commitment-based allocation, audit-fee M-1, FX forward treatment, stale Allocation Values.</li>
@@ -166,7 +166,7 @@ select{font:inherit;background:var(--surface);color:var(--fg);border:1px solid v
 var C = window.K1Core, fmt = C.fmt;
 function $(id) { return document.getElementById(id); }
 function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
-var SHEETS = ['A100 - Sch K1 Data', 'KP_Capital Activity 2025', '2024 K-01100', '2024 K-02991', 'BookTax', '2024 BookTax', 'PBC_Expense Analysis', 'Allocation Values'];
+var SHEETS = ['Alloc_Sht', 'A100 - Sch K1 Data', 'KP_Capital Activity 2025', '2024 K-01100', '2024 K-02991', 'BookTax', '2024 BookTax', 'PBC_Expense Analysis', 'Allocation Values'];
 var state = { files: [], k1s: {}, wb: null, wbName: '', out: null };
 var SEVL = { hi: 'High', med: 'Medium', low: 'Low' };
 var sevKey = { high: 'hi', med: 'med', low: 'low' };
@@ -308,11 +308,11 @@ function readPdf(it, rec) {
 function readBook(it, rec) {
   return new Promise(function (res) { setTimeout(res, 20); }).then(function () {
     var wbk = XLSX.read(it.buf, { type: 'array', sheets: SHEETS });
-    if (!wbk.SheetNames.some(function (n) { return n === 'A100 - Sch K1 Data'; })) throw new Error('No "A100 - Sch K1 Data" sheet, so this is not the PE template');
+    if (!wbk.SheetNames.some(function (n) { return n === 'Alloc_Sht' || n === 'A100 - Sch K1 Data'; })) throw new Error('No "Alloc_Sht" or "A100 - Sch K1 Data" sheet, so this is not the PE template');
     var sheets = {};
     wbk.SheetNames.forEach(function (n) { sheets[n] = XLSX.utils.sheet_to_json(wbk.Sheets[n], { header: 1, raw: true, blankrows: true, defval: undefined }); });
     state.wb = C.parseWorkbook(sheets); state.wbName = rec.name;
-    setStatus(rec, 'ok', 'A100 + support sheets');
+    setStatus(rec, 'ok', state.wb.src + ' + support sheets');
   });
 }
 
@@ -398,7 +398,7 @@ function renderCL() {
   cl.forEach(function (c) {
     if (c.grp !== grp) { grp = c.grp; h += '<h2 style="margin:14px 0 4px;font-size:15px">' + esc(grp) + '</h2>'; }
     var t = TAG[c.status];
-    h += '<div class="chk"><span class="tag ' + t[0] + '">' + t[1] + '</span><div>' + esc(c.n + '. ' + c.text) + '<small>' + esc(c.detail) + '</small></div></div>';
+    h += '<div class="chk"><span class="tag ' + t[0] + '">' + t[1] + '</span><div>' + esc(c.text) + '<small>' + esc(c.detail) + '</small></div></div>';
   });
   $('cklist').innerHTML = h || '<p class="note">Run a review to see the checklist.</p>';
 }

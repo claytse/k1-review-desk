@@ -23,7 +23,7 @@ All libraries (pdf.js, SheetJS, JSZip) are bundled in `lib/`; the app makes no t
 ## What it reads
 
 - K-1 PDFs from the KPMG AMP layout: face boxes by position, Item J, Item L, UBTI and statement text, K-3 pages.
-- Workbook sheets: `A100 - Sch K1 Data`, `KP_Capital Activity 2025`, `2024 K-01100`, `2024 K-02991`, `BookTax`, `2024 BookTax`, `PBC_Expense Analysis`, `Allocation Values`.
+- Workbook sheets: `Alloc_Sht` (the tie-out source, with Final and GP/LP flags), `A100 - Sch K1 Data` (fallback if `Alloc_Sht` is missing), `KP_Capital Activity 2025`, `2024 K-01100`, `2024 K-02991`, `BookTax`, `2024 BookTax`, `PBC_Expense Analysis`, `Allocation Values`.
 
 A different PDF layout or sheet layout can leave fields blank. The Extracted data tab shows what was read.
 

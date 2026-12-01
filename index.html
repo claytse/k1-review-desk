@@ -136,7 +136,7 @@ select{font:inherit;background:var(--surface);color:var(--fg);border:1px solid v
           <button class="chip" id="onlydiff" aria-pressed="false" type="button">Show differences only</button>
         </div>
         <div class="tablebox"><table id="tie"></table></div>
-        <p class="note" style="margin-top:12px">Difference is K-1 minus workpaper (A100). Red cells are exceptions.</p>
+        <p class="note" style="margin-top:12px">Difference is K-1 minus workpaper (Alloc_Sht, or A100 if that sheet is missing). Red cells are exceptions.</p>
         <h2 style="margin-top:20px">Six LP K-1s versus the summary K-1</h2>
         <div class="tablebox" style="margin-top:8px"><table id="foot"></table></div>
       </section>
@@ -156,7 +156,7 @@ select{font:inherit;background:var(--surface);color:var(--fg);border:1px solid v
   <section class="card" id="scope">
     <h2>What this review covers</h2>
     <ul>
-      <li>K-1 face and UBTI statement against A100, by partner and in total.</li>
+      <li>K-1 face and UBTI statement against Alloc_Sht (A100 as fallback), by partner and in total.</li>
       <li>LP K-1s footed to the summary K-1; Item L roll; Item J sums; beginning capital against the 2024 ending balance.</li>
       <li>TIN placeholders, statement totals against the face, Box 20 statements, and K-3 presence.</li>
       <li>Workbook items: commitment-based allocation, audit-fee M-1, FX forward treatment, stale Allocation Values.</li>
@@ -237,9 +237,9 @@ function parseK1(pages) {
   r.fundAddr = fa.join(', ');
   var al = rows(p1.filter(function (i) { return i.x > 0.09 && i.x < 0.52 && i.y > 0.379 && i.y < 0.432 && !/^Name, address|General partner|member|Limited partner/.test(i.s); }));
   r.lines = al;
-  var last = al[al.length - 1] || '', usm = last.match(/\b([A-Z]{2})\s+(\d{4,5})(?:-\d{4})?\s*$/);
+  var last = al[al.length - 1] || '', usm = last.match(/\b([A-Z]{2})\s+(\d{3,9})(-\d{4})?\s*$/);
   var fgn = /\b(CANADA|SINGAPORE|CAYMAN|GUERNSEY|JERSEY|BERMUDA|LUXEMBOURG|IRELAND|KINGDOM|GERMANY|FRANCE|JAPAN|CHINA|HONG KONG|AUSTRALIA|SWITZERLAND|NETHERLANDS|BAHAMAS|BRITISH VIRGIN|ISLANDS|ABU DHABI|EMIRATES|KOREA|INDIA|ISRAEL|NORWAY|SWEDEN|DENMARK|FINLAND|SPAIN|ITALY|MEXICO|BRAZIL|QATAR|KUWAIT|SAUDI)\b/i.test(last) && !usm;
-  r.addr = al.length ? { line: last, us: !!usm, state: usm ? usm[1] : '', zip: usm ? usm[2] : '', foreign: fgn || (!usm && /UNITED STATES|\bUSA\b/i.test(last) === false && /[A-Z]{3,}\s*$/.test(last) && !/\d$/.test(last)) } : null;
+  r.addr = al.length ? { line: last, us: !!usm, state: usm ? usm[1] : '', zip: usm ? usm[2] + (usm[3] || '').replace('-', '') : '', foreign: fgn || (!usm && /UNITED STATES|\bUSA\b/i.test(last) === false && /[A-Z]{3,}\s*$/.test(last) && !/\d$/.test(last)) } : null;
 
   // Part III amounts, assigned to the nearest box number or code above
   var mid = [], right = [];
@@ -353,10 +353,63 @@ function colOf(rows, rowIdx, test) {
 }
 function nv(v) { return typeof v === 'number' ? v : (v === '' || v == null ? 0 : (isNaN(parseFloat(v)) ? 0 : parseFloat(v))); }
 
+/* Alloc_Sht: per-partner tax allocation workpaper. Same figures as A100 plus Final and GP/LP flags. */
+function parseAlloc(S) {
+  if (!S) return null;
+  var codeR = -1, lineR = -1, boxR = -1, ptrR = -1, totR = -1;
+  for (var i = 0; i < Math.min(S.length, 40); i++) {
+    var r = S[i] || [];
+    if (codeR < 0 && String(r[15]).trim() === 'Code') codeR = i;
+    if (lineR < 0 && String(r[15]).trim() === 'Line Item') lineR = i;
+    if (ptrR < 0 && String(r[0]).trim() === 'Ptr#') ptrR = i;
+    if (totR < 0 && String(r[6]).trim() === 'K-1 Total') totR = i;
+    if (boxR < 0 && r.some(function (c) { return String(c).trim() === 'Box 13H'; })) boxR = i;
+  }
+  if (codeR < 0 || lineR < 0 || ptrR < 0) return null;
+  var code = S[codeR] || [], line = S[lineR] || [], box = boxR >= 0 ? S[boxR] : [];
+  function cols(re, srcRow, codeRe) {
+    var o = [];
+    (srcRow || []).forEach(function (v, c) { if (c >= 15 && re.test(String(v).trim()) && (!codeRe || codeRe.test(String(code[c]).trim()))) o.push(c); });
+    return o;
+  }
+  var TD = /^Taxable_Inc_Detail/;
+  var c = {
+    b5: cols(/^5 Interest income/, line, TD)[0], b11: cols(/^11A Other portfolio/, line, TD)[0], b13h: cols(/^13H Investment interest/, line, TD)[0],
+    b13ae: cols(/^13AE Deductions-portfolio/, line, TD), a20: cols(/^20A Investment income/, line)[0],
+    beg: cols(/^Tax_Cap_Open$/, code)[0], end: cols(/^Tax_Cap_End$/, code)[0], book: cols(/^BK_Cap_End$/, code)[0],
+    ni: cols(/^Line 3 - Net income/, line, /^Taxable_Inc_Total$/)[0],
+    pb: cols(/^Opening%/, line)[0], pe: cols(/^Ending%/, line)[0],
+    liabEnd: cols(/^Liabilities - Recourse$/, line)[0], liabBeg: cols(/^Liabilities - Recourse - open$/, line)[0],
+    u5: cols(/^Box 5$/, box)[0], u13h: cols(/^Box 13H$/, box)[0], u13ae: cols(/^Box 13AE$/, box)[0]
+  };
+  if (c.b5 === undefined || c.ni === undefined || c.beg === undefined || c.end === undefined || !c.b13ae.length) return null;
+  function rec(row) {
+    var b2 = c.b13ae[c.b13ae.length - 1];
+    return {
+      name: String(row[6] || ''), final: String(row[1] || '').trim().toUpperCase(), role: String(row[2] || '').trim().toUpperCase(), key: String(row[3] || ''),
+      b5: nv(row[c.b5]), b11: nv(row[c.b11]), b13h: -nv(row[c.b13h]), b13ae: -c.b13ae.reduce(function (s, k) { return s + nv(row[k]); }, 0),
+      a20: nv(row[c.a20]), u5: nv(row[c.u5]), u13h: -nv(row[c.u13h]), u13ae: -nv(row[c.u13ae]),
+      beg: nv(row[c.beg]), ni: nv(row[c.ni]), end: nv(row[c.end]), book: nv(row[c.book]),
+      pb: nv(row[c.pb]) * 100, pe: nv(row[c.pe]) * 100, liabBeg: nv(row[c.liabBeg]), liabEnd: nv(row[c.liabEnd]), j: Math.abs(nv(row[b2]))
+    };
+  }
+  var res = { rows: {}, total: null, cols: c };
+  for (var r2 = ptrR + 1; r2 < S.length; r2++) {
+    var row = S[r2] || [];
+    if (typeof row[0] !== 'number') break;
+    if (String(row[6]).trim() || nv(row[c.beg]) || nv(row[c.ni])) res.rows[row[0]] = rec(row);
+  }
+  if (totR >= 0) res.total = rec(S[totR]);
+  return Object.keys(res.rows).length && res.total ? res : null;
+}
+
 function parseWorkbook(sheets) {
   var w = { notes: [], a100: { rows: {}, total: null }, commit: {}, pyEnd: {}, pyTin: {}, m1: {}, fx: null, allocVals: {}, audit: {} };
-  var A = sheets['A100 - Sch K1 Data'];
-  if (!A) w.notes.push('Sheet "A100 - Sch K1 Data" not found.');
+  var AL = parseAlloc(sheets['Alloc_Sht']);
+  if (AL) { w.a100 = AL; w.src = 'Alloc_Sht'; }
+  else { w.src = 'A100'; if (sheets['Alloc_Sht']) w.notes.push('Alloc_Sht was found but its layout was not recognised; using A100.'); }
+  var A = AL ? null : sheets['A100 - Sch K1 Data'];
+  if (!A) { if (!AL) w.notes.push('Sheet "A100 - Sch K1 Data" not found.'); }
   else {
     var hdr = -1;
     for (var i = 0; i < A.length; i++) if (String((A[i] || [])[0]).trim() === 'Interest #') { hdr = i; break; }
@@ -470,6 +523,7 @@ function k1Vals(k) {
 function wpVal(a, key) { return key === 'a20' ? a.b5 + a.b11 : a[key]; }
 
 function runChecks(k1s, wb) {
+  var SRC = wb.src || 'A100';
   var out = { findings: [], tie: [], foot: [], alloc: [], checks: [], stats: {}, notes: wb.notes.slice() };
   var F = out.findings;
   function add(sev, title, where, ev, act, extra) { var f = { sev: sev, title: title, where: where, ev: ev, act: act }; if (extra) for (var k in extra) f[k] = extra[k]; F.push(f); return f; }
@@ -491,7 +545,7 @@ function runChecks(k1s, wb) {
       rows.push({ key: L[0], label: L[1], k1: kv, wp: wv, diff: d });
     });
     out.tie.push({ id: 'p' + k.partnerNo, label: '#' + k.partnerNo + ' · ' + k.name, k: k, rows: rows });
-    if (!a) add('med', 'No A100 row for partner #' + k.partnerNo, 'K-1 ' + k.name, 'Partner # ' + k.partnerNo + ' on the K-1 has no matching row in A100.', 'Check partner numbering between the K-1 and the workbook.');
+    if (!a) add('med', 'No ' + SRC + ' row for partner #' + k.partnerNo, 'K-1 ' + k.name, 'Partner # ' + k.partnerNo + ' on the K-1 has no matching row in ' + SRC + '.', 'Check partner numbering between the K-1 and the workbook.');
   });
   if (summary) {
     var sv = k1Vals(summary), srows = [], t = wb.a100.total;
@@ -507,13 +561,13 @@ function runChecks(k1s, wb) {
       if (s - kv) add('med', 'LP K-1s do not foot to the summary K-1: ' + L[1], 'Summary K-1', 'Sum of ' + lps.length + ' LP K-1s is ' + fmt(s) + ' versus ' + fmt(kv) + ' on the summary (difference ' + fmt(s - kv) + ').', 'Find the K-1 or the summary that is off.');
     });
   } else out.notes.push('No summary-partner K-1 was uploaded; footing and fund-total tie-out skipped.');
-  check('K-1 line items tie to A100', diffs === 0, (cells - diffs) + ' of ' + cells + ' tie');
+  check('K-1 line items tie to ' + SRC + '', diffs === 0, (cells - diffs) + ' of ' + cells + ' tie');
   out.tie.forEach(function (T) {
     T.rows.forEach(function (r) {
       if (!r.diff) return;
       var who = T.label.split(' · ')[0];
-      if (r.key === 'u5') add(Math.abs(r.diff) <= 2 ? 'low' : 'med', 'UBTI Box 5 differs from workpaper (' + who + ')', T.k.name, 'K-1 statement shows ' + fmt(r.k1) + ', workpaper shows ' + fmt(r.wp) + ' (difference ' + fmt(r.diff) + ').', Math.abs(r.diff) <= 2 ? 'Likely rounding. Correct the K-1 to the workpaper or document the plug.' : 'Reconcile to A100.');
-      else add('med', r.label + ' does not tie (' + who + ')', T.k.name, 'K-1 ' + fmt(r.k1) + ' versus workpaper ' + fmt(r.wp) + ' (difference ' + fmt(r.diff) + ').', 'Reconcile to A100.');
+      if (r.key === 'u5') add(Math.abs(r.diff) <= 2 ? 'low' : 'med', 'UBTI Box 5 differs from workpaper (' + who + ')', T.k.name, 'K-1 statement shows ' + fmt(r.k1) + ', workpaper shows ' + fmt(r.wp) + ' (difference ' + fmt(r.diff) + ').', Math.abs(r.diff) <= 2 ? 'Likely rounding. Correct the K-1 to the workpaper or document the plug.' : 'Reconcile to ' + SRC + '.');
+      else add('med', r.label + ' does not tie (' + who + ')', T.k.name, 'K-1 ' + fmt(r.k1) + ' versus workpaper ' + fmt(r.wp) + ' (difference ' + fmt(r.diff) + ').', 'Reconcile to ' + SRC + '.');
     });
   });
 
@@ -532,9 +586,8 @@ function runChecks(k1s, wb) {
     });
     var u = k.stmt.ubti;
     if (u.total !== null && ((u.b5 || 0) - (u.b13h || 0) - (u.b13ae || 0)) !== u.total) add('low', 'UBTI statement total does not foot (#' + k.partnerNo + ')', k.name, 'Components give ' + fmt((u.b5 || 0) - (u.b13h || 0) - (u.b13ae || 0)) + ' versus total ' + fmt(u.total) + '.', 'Re-foot the UBTI statement.');
-    var zero = /^0+$/.test((k.tin || '').replace(/-/g, ''));
     var pyT = wb.pyTin[k.partnerNo];
-    if (!k.tin || zero) add('high', 'Placeholder or missing TIN (#' + k.partnerNo + ')', 'K-1 ' + k.name + ', Item E', 'Item E reads "' + (k.tin || 'blank') + '".' + (pyT && /^0+$/.test(pyT.tin.replace(/-/g, '')) ? ' The 2024 demographics tab has the same value, so it carried forward.' : ''), "Replace with the partner's TIN, or the entry the instructions prescribe for a foreign partner without a U.S. TIN. Confirm a W-8 is on file.");
+    if (!k.tin) add('high', 'Missing TIN (#' + k.partnerNo + ')', 'K-1 ' + k.name + ', Item E', 'Item E is blank.', "Enter the partner's TIN, or the entry the instructions prescribe for a foreign partner without a U.S. TIN (an all-zero entry is accepted).");
     else if (pyT && pyT.tin && pyT.tin !== k.tin) add('med', 'TIN differs from 2024 (#' + k.partnerNo + ')', k.name, 'K-1 shows ' + k.tin + ', 2024 demographics show ' + pyT.tin + '.', 'Confirm which is correct.');
     if (wb.pyEnd[k.partnerNo] !== undefined && wb.pyEnd[k.partnerNo] !== (k.L.beg || 0)) add('high', 'Beginning capital is not the 2024 ending (#' + k.partnerNo + ')', k.name, 'K-1 beginning ' + fmt(k.L.beg) + ' versus 2024 ending ' + fmt(wb.pyEnd[k.partnerNo]) + '.', 'Reconcile the roll-forward.');
     pctB += (k.J.profit || {}).beg || 0; pctE += (k.J.profit || {}).end || 0;
@@ -550,14 +603,14 @@ function runChecks(k1s, wb) {
     if (!okPct) add('high', 'Item J profit percentages do not sum to 100%', 'LP K-1s', 'Beginning ' + pctB.toFixed(6) + '%, ending ' + pctE.toFixed(6) + '%.', 'Fix the percentages.');
     lps.forEach(function (k) {
       var a = wb.a100.rows[k.partnerNo]; if (!a || !k.J.profit) return;
-      if (Math.abs(k.J.profit.beg - a.pb) > 0.00001 || Math.abs(k.J.profit.end - a.pe) > 0.00001) add('med', 'Item J differs from A100 (#' + k.partnerNo + ')', k.name, 'K-1 ' + k.J.profit.beg + ' / ' + k.J.profit.end + ' versus A100 ' + a.pb.toFixed(6) + ' / ' + a.pe.toFixed(6) + '.', 'Reconcile.');
+      if (Math.abs(k.J.profit.beg - a.pb) > 0.00001 || Math.abs(k.J.profit.end - a.pe) > 0.00001) add('med', 'Item J differs from ' + SRC + ' (#' + k.partnerNo + ')', k.name, 'K-1 ' + k.J.profit.beg + ' / ' + k.J.profit.end + ' versus ' + SRC + ' ' + a.pb.toFixed(6) + ' / ' + a.pe.toFixed(6) + '.', 'Reconcile.');
     });
   }
   gp.forEach(function (k) {
     var a = wb.a100.rows[k.partnerNo];
     var l = k.liab.recourse || {};
-    if (a && ((l.beg || 0) !== a.liabBeg || (l.end || 0) !== a.liabEnd)) add('med', 'GP recourse liabilities differ from A100', k.name, 'K-1 ' + fmt(l.beg) + ' / ' + fmt(l.end) + ' versus A100 ' + fmt(a.liabBeg) + ' / ' + fmt(a.liabEnd) + '.', 'Reconcile.');
-    else check('GP recourse liabilities tie to A100', !!a, fmt(l.beg) + ' / ' + fmt(l.end));
+    if (a && ((l.beg || 0) !== a.liabBeg || (l.end || 0) !== a.liabEnd)) add('med', 'GP recourse liabilities differ from ' + SRC + '', k.name, 'K-1 ' + fmt(l.beg) + ' / ' + fmt(l.end) + ' versus ' + SRC + ' ' + fmt(a.liabBeg) + ' / ' + fmt(a.liabEnd) + '.', 'Reconcile.');
+    else check('GP recourse liabilities tie to ' + SRC + '', !!a, fmt(l.beg) + ' / ' + fmt(l.end));
   });
 
   var totalC = Object.keys(wb.commit).reduce(function (s, k) { return s + wb.commit[k]; }, 0);
@@ -598,15 +651,17 @@ function runChecks(k1s, wb) {
     [['u13h', '130'], ['u13ae', '131'], ['u5', '050']].forEach(function (p) {
       if (wb.allocVals[p[0]] && Math.abs(wb.allocVals[p[0]] - Math.abs(tt[p[0]])) > 0) bad.push('row ' + p[1] + ': ' + fmt(wb.allocVals[p[0]]) + ' vs ' + fmt(Math.abs(tt[p[0]])));
     });
-    if (bad.length) add('low', 'Allocation Values tab is stale', 'Allocation Values, custom 2 rows', 'UBTI totals differ from A100 (' + bad.join('; ') + '). The K-1s follow A100.', 'Refresh the tab or confirm it is not the import source.');
-    check('Allocation Values UBTI ties to A100', !bad.length, bad.join('; '));
+    if (bad.length) add('low', 'Allocation Values tab is stale', 'Allocation Values, custom 2 rows', 'UBTI totals differ from ' + SRC + ' (' + bad.join('; ') + '). The K-1s follow ' + SRC + '.', 'Refresh the tab or confirm it is not the import source.');
+    check('Allocation Values UBTI ties to ' + SRC + '', !bad.length, bad.join('; '));
   }
   check('Statement and K-3 pages present for each LP', lps.length > 0 && lps.every(function (k) { return k.k3.pages > 0; }), lps.length + ' LP K-1s');
   /* ---------- review checklist coverage ---------- */
   var CL = [];
   function item(grp, n, text, status, detail) { CL.push({ grp: grp, n: n, text: text, status: status, detail: detail || '' }); }
-  function names(arr) { return arr.map(function (k) { return '#' + k.partnerNo; }).join(', '); }
+  function names(arr) { return 'partner' + (arr.length > 1 ? 's ' : ' ') + arr.map(function (k) { return k.partnerNo; }).join(', '); }
   var all = members.slice().sort(function (a, b) { return a.partnerNo - b.partnerNo; });
+  function roleGp(k) { var a = wb.a100.rows[k.partnerNo]; return a && a.role ? a.role === 'GP' : gp.indexOf(k) >= 0; }
+  function wpFinal(k) { var a = wb.a100.rows[k.partnerNo]; return a && a.final ? a.final === 'Y' : null; }
   var withMarks = all.filter(function (k) { return k.marks; });
   var marksOk = all.length > 0 && withMarks.length === all.length;
   var noMarks = 'Checkbox marks were not read from the PDF; check by eye.';
@@ -614,7 +669,7 @@ function runChecks(k1s, wb) {
   // Summary K-1
   var tieDiffs = out.tie.reduce(function (s, t) { return s + t.rows.filter(function (r) { return r.diff; }).length; }, 0);
   item('Summary K-1', '1', 'Tie out each number on the K-1 to the Book-To-Tax; total taxable and each line item to the dollar', cells ? (tieDiffs ? 'flag' : 'pass') : 'manual',
-    cells ? (cells - tieDiffs) + ' of ' + cells + ' line items tie to A100. See Tie-out tab.' : 'No A100 data read.');
+    cells ? (cells - tieDiffs) + ' of ' + cells + ' line items tie to ' + SRC + '. See Tie-out tab.' : 'No ' + SRC + ' data read.');
   item('Summary K-1', '2', 'Book capital items on page 2 (contributions, withdrawals, accrued withdrawals, ending book basis) tie to the FS', 'manual',
     'The financial statements are not an input. Item L is in the Extracted data tab for comparison.');
   var eins = {}, addrs = {};
@@ -652,7 +707,7 @@ function runChecks(k1s, wb) {
   var sample = [];
   if (all.length) {
     var seen = {};
-    function pick(k, why) { if (k && !seen[k.partnerNo]) { seen[k.partnerNo] = 1; sample.push('#' + k.partnerNo + ' (' + why + ')'); } }
+    function pick(k, why) { if (k && !seen[k.partnerNo]) { seen[k.partnerNo] = 1; sample.push('partner ' + k.partnerNo + ' (' + why + ')'); } }
     gp.forEach(function (k) { pick(k, 'GP'); });
     pick(lps[0], 'first'); pick(lps[lps.length - 1], 'last');
     var byType = {};
@@ -661,16 +716,16 @@ function runChecks(k1s, wb) {
   }
   item('Individual K-1s', '1', 'Tie out every number on a sample of K-1s: GP, first and last partner, each entity type, large investors', all.length ? 'info' : 'manual',
     all.length ? 'Suggested sample: ' + sample.join('; ') + '. The tie-out tab already covers every LP line item.' : 'No K-1s read.');
-  var tinBad = all.filter(function (k) { return !k.tin || /^0+$/.test(k.tin.replace(/-/g, '')); });
+  var tinBad = all.filter(function (k) { return !k.tin; });
   item('Individual K-1s', '3', 'Each investor has a Tax ID and the address matches last year', !all.length ? 'manual' : tinBad.length ? 'flag' : 'manual',
-    (tinBad.length ? 'Missing or placeholder TIN on ' + names(tinBad) + '. ' : 'All investors have a TIN. ') + 'Address versus last year is not in the workbook; check it against the 2024 K-1s.');
+    (tinBad.length ? 'Missing TIN on ' + names(tinBad) + '. ' : 'All investors have a TIN (all-zero entries accepted). ') + 'Address versus last year is not in the workbook; check it against the 2024 K-1s.');
   item('Individual K-1s', '4', 'No addresses cut off (use the 5-line print option in AMP)', 'manual', 'Check the Extracted data tab or the PDF for truncated lines.');
   var zipBad = [];
-  all.forEach(function (k) { if (k.addr && k.addr.us && k.addr.zip && k.addr.zip.length === 4) zipBad.push(k); });
+  all.forEach(function (k) { if (k.addr && k.addr.us && k.addr.zip && k.addr.zip.length !== 5 && k.addr.zip.length !== 9) zipBad.push(k); });
   var addrRead = all.filter(function (k) { return k.addr; });
-  item('Individual K-1s', '5', 'Zip codes not truncated (a leading zero lost, 07030 shown as 7030)', !all.length ? 'manual' : zipBad.length ? 'flag' : 'pass',
-    zipBad.length ? '4-digit US zip on ' + zipBad.map(function (k) { return '#' + k.partnerNo + ' (' + k.addr.zip + ')'; }).join(', ') : 'No 4-digit US zip codes found on ' + addrRead.length + ' K-1 address blocks.');
-  zipBad.forEach(function (k) { add('med', 'Zip code looks truncated (#' + k.partnerNo + ')', k.name, 'US address shows zip "' + k.addr.zip + '" (' + k.addr.line + ').', 'Add the leading zero and recheck the address.'); });
+  item('Individual K-1s', '5', 'US zip codes are 5 or 9 digits (catches a lost leading zero, 07030 shown as 7030)', !all.length ? 'manual' : zipBad.length ? 'flag' : 'pass',
+    zipBad.length ? 'US zip is not 5 or 9 digits on ' + zipBad.map(function (k) { return 'partner ' + k.partnerNo + ' (' + k.addr.zip + ')'; }).join(', ') : 'All US zip codes are 5 or 9 digits on ' + addrRead.length + ' K-1 address blocks.');
+  zipBad.forEach(function (k) { add('med', 'Zip code is not 5 or 9 digits (#' + k.partnerNo + ')', k.name, 'US address shows zip "' + k.addr.zip + '" (' + k.addr.line + '): ' + k.addr.zip.length + ' digits.', 'Fix the zip (a leading zero is often lost) and recheck the address.'); });
   var h1None = [], h1Both = [], h1Mismatch = [];
   withMarks.forEach(function (k) {
     var m = k.marks;
@@ -684,12 +739,12 @@ function runChecks(k1s, wb) {
   h1None.concat(h1Both).concat(h1Mismatch).forEach(function (k) { add('med', 'Box H1 issue (#' + k.partnerNo + ')', k.name, h1None.indexOf(k) >= 0 ? 'Neither Domestic nor Foreign is marked.' : h1Both.indexOf(k) >= 0 ? 'Both Domestic and Foreign are marked.' : 'H1 does not match the address country (' + (k.addr && k.addr.line) + ').', 'Mark H1 to match the partner.'); });
   var gBad = [];
   withMarks.forEach(function (k) {
-    var isGp = gp.indexOf(k) >= 0, m = k.marks;
+    var isGp = roleGp(k), m = k.marks;
     if ((isGp && !m.gp) || (!isGp && !m.lp) || (m.gp && m.lp)) gBad.push(k);
   });
   item('Individual K-1s', '7', 'GP marked as GP and all limited partners marked LP in Box G', !marksOk || !gp.length ? 'manual' : gBad.length ? 'flag' : 'pass',
-    !marksOk ? noMarks : !gp.length ? 'No GP K-1 identified.' : gBad.length ? 'Box G is wrong or blank on ' + names(gBad) : 'Box G agrees with the partner role on all ' + all.length + ' K-1s (' + gp.length + ' GP, ' + lps.length + ' LP).');
-  gBad.forEach(function (k) { add('med', 'Box G mark is wrong (#' + k.partnerNo + ')', k.name, 'Box G ' + (k.marks.gp ? 'GP' : k.marks.lp ? 'LP' : 'blank') + ' but the partner is treated as ' + (gp.indexOf(k) >= 0 ? 'the GP' : 'an LP') + '.', 'Correct Box G.'); });
+    !marksOk ? noMarks : !gp.length ? 'No GP K-1 identified.' : gBad.length ? 'Box G is wrong or blank on ' + names(gBad) : 'Box G agrees with the partner role' + (wb.src === 'Alloc_Sht' ? ' in Alloc_Sht' : '') + ' on all ' + all.length + ' K-1s (' + gp.length + ' GP, ' + lps.length + ' LP).');
+  gBad.forEach(function (k) { add('med', 'Box G mark is wrong (#' + k.partnerNo + ')', k.name, 'Box G ' + (k.marks.gp ? 'GP' : k.marks.lp ? 'LP' : 'blank') + ' but the partner is treated as ' + (roleGp(k) ? 'the GP' : 'an LP') + '.', 'Correct Box G.'); });
   var dre = all.filter(function (k) { return /DISREGARDED|\bDRE\b/i.test(k.entityType || ''); });
   item('Individual K-1s', '8', 'All DREs marked in Box H2 with information populating', dre.length ? 'manual' : all.length ? 'pass' : 'manual',
     dre.length ? 'Entity type suggests a disregarded entity on ' + names(dre) + '; check H2.' : 'No partner entity type reads as a disregarded entity.');
@@ -704,8 +759,10 @@ function runChecks(k1s, wb) {
   finLiab.forEach(function (k) { add('med', 'Final K-1 has ending liabilities (#' + k.partnerNo + ')', k.name, 'Part K1 ending liabilities are not zero.', 'Zero the ending liabilities on final K-1s.'); });
   item('Individual K-1s', '11', 'Feeder funds: mark the lower-tier liabilities box (K2) when liabilities come from the master fund', 'manual', 'Applies to feeder funds only. Not tested.');
   var redeemed = lps.filter(function (k) { return k.marks && (k.L.beg || 0) !== 0 && (k.L.end || 0) === 0 && !k.marks.final; });
-  item('Individual K-1s', '12', 'Final box marked for PY accrued withdrawals or full redemptions with no accrued withdrawals; accrued withdrawals show only line 19A', marksOk ? (redeemed.length ? 'flag' : 'info') : 'manual',
-    !marksOk ? noMarks : redeemed.length ? 'Beginning capital but zero ending capital and no Final mark on ' + names(redeemed) : 'No full redemptions found without a Final mark. Prior-year accrued withdrawals are not an input; confirm none apply.');
+  var finMis = all.filter(function (k) { var f = wpFinal(k); return k.marks && f !== null && f !== !!k.marks.final; });
+  item('Individual K-1s', '12', 'Final box marked for PY accrued withdrawals or full redemptions with no accrued withdrawals; accrued withdrawals show only line 19A', marksOk ? ((redeemed.length || finMis.length) ? 'flag' : 'info') : 'manual',
+    !marksOk ? noMarks : finMis.length ? 'Final K-1 mark disagrees with the ' + wb.src + ' Final Partner flag on ' + names(finMis) : redeemed.length ? 'Beginning capital but zero ending capital and no Final mark on ' + names(redeemed) : 'No full redemptions found without a Final mark. Prior-year accrued withdrawals are not an input; confirm none apply.');
+  finMis.forEach(function (k) { add('high', 'Final K-1 mark differs from ' + wb.src + ' (#' + k.partnerNo + ')', k.name, wb.src + ' Final Partner is ' + (wpFinal(k) ? 'Y' : 'N') + ' but the K-1 Final box is ' + (k.marks.final ? 'marked' : 'blank') + '.', 'Align the Final K-1 box with the workpaper.'); });
   redeemed.forEach(function (k) { add('med', 'Full redemption without a Final mark (#' + k.partnerNo + ')', k.name, 'Beginning capital ' + fmt(k.L.beg) + ' and ending capital 0, but Final K-1 is not marked.', 'Mark Final or explain.'); });
   var b16 = all.filter(function (k) { return k.marks && ((k.k3.pages > 0) !== !!k.marks.box16); });
   item('Individual K-1s', '15', 'Box 16 is marked if a K-3 is attached', marksOk ? (b16.length ? 'flag' : 'pass') : 'manual',
@@ -721,9 +778,9 @@ function runChecks(k1s, wb) {
   all.forEach(function (k) {
     if (!k.addr || !k.addr.us || !RULE[k.addr.state]) return;
     var t = (k.entityType || ''), cls = /INDIVIDUAL|NATURAL/i.test(t) ? 'ind' : /TRUST/i.test(t) ? 'trust' : /ESTATE/i.test(t) ? 'estate' : 'other';
-    var isGp = gp.indexOf(k) >= 0, r = RULE[k.addr.state], hit = r === 'any' || (r === 'gp' && isGp) || (r === 'ind' && cls === 'ind') || (r === 'its' && (cls === 'ind' || cls === 'trust' || cls === 'estate'));
+    var isGp = roleGp(k), r = RULE[k.addr.state], hit = r === 'any' || (r === 'gp' && isGp) || (r === 'ind' && cls === 'ind') || (r === 'its' && (cls === 'ind' || cls === 'trust' || cls === 'estate'));
     var unsure = !t && r !== 'any' && r !== 'gp';
-    if (hit || unsure) (trig[k.addr.state] = trig[k.addr.state] || []).push('#' + k.partnerNo + (unsure ? ' (entity type not read)' : ''));
+    if (hit || unsure) (trig[k.addr.state] = trig[k.addr.state] || []).push('partner ' + k.partnerNo + (unsure ? ' (entity type not read)' : ''));
   });
   var trigStates = Object.keys(trig);
   item('State filings', '14', 'Residency report: state K-1s to add (NJ, PA, etc.)', !addrRead.length ? 'manual' : trigStates.length ? 'flag' : 'pass',
@@ -747,7 +804,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = api; else 
 var C = window.K1Core, fmt = C.fmt;
 function $(id) { return document.getElementById(id); }
 function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
-var SHEETS = ['A100 - Sch K1 Data', 'KP_Capital Activity 2025', '2024 K-01100', '2024 K-02991', 'BookTax', '2024 BookTax', 'PBC_Expense Analysis', 'Allocation Values'];
+var SHEETS = ['Alloc_Sht', 'A100 - Sch K1 Data', 'KP_Capital Activity 2025', '2024 K-01100', '2024 K-02991', 'BookTax', '2024 BookTax', 'PBC_Expense Analysis', 'Allocation Values'];
 var state = { files: [], k1s: {}, wb: null, wbName: '', out: null };
 var SEVL = { hi: 'High', med: 'Medium', low: 'Low' };
 var sevKey = { high: 'hi', med: 'med', low: 'low' };
@@ -889,11 +946,11 @@ function readPdf(it, rec) {
 function readBook(it, rec) {
   return new Promise(function (res) { setTimeout(res, 20); }).then(function () {
     var wbk = XLSX.read(it.buf, { type: 'array', sheets: SHEETS });
-    if (!wbk.SheetNames.some(function (n) { return n === 'A100 - Sch K1 Data'; })) throw new Error('No "A100 - Sch K1 Data" sheet, so this is not the PE template');
+    if (!wbk.SheetNames.some(function (n) { return n === 'Alloc_Sht' || n === 'A100 - Sch K1 Data'; })) throw new Error('No "Alloc_Sht" or "A100 - Sch K1 Data" sheet, so this is not the PE template');
     var sheets = {};
     wbk.SheetNames.forEach(function (n) { sheets[n] = XLSX.utils.sheet_to_json(wbk.Sheets[n], { header: 1, raw: true, blankrows: true, defval: undefined }); });
     state.wb = C.parseWorkbook(sheets); state.wbName = rec.name;
-    setStatus(rec, 'ok', 'A100 + support sheets');
+    setStatus(rec, 'ok', state.wb.src + ' + support sheets');
   });
 }
 
@@ -979,7 +1036,7 @@ function renderCL() {
   cl.forEach(function (c) {
     if (c.grp !== grp) { grp = c.grp; h += '<h2 style="margin:14px 0 4px;font-size:15px">' + esc(grp) + '</h2>'; }
     var t = TAG[c.status];
-    h += '<div class="chk"><span class="tag ' + t[0] + '">' + t[1] + '</span><div>' + esc(c.n + '. ' + c.text) + '<small>' + esc(c.detail) + '</small></div></div>';
+    h += '<div class="chk"><span class="tag ' + t[0] + '">' + t[1] + '</span><div>' + esc(c.text) + '<small>' + esc(c.detail) + '</small></div></div>';
   });
   $('cklist').innerHTML = h || '<p class="note">Run a review to see the checklist.</p>';
 }
